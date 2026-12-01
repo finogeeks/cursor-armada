@@ -19,7 +19,7 @@ struct ComposerField: UIViewRepresentable {
         view.maxHeight = maxHeight
         view.onPasteImage = onPasteImage
         view.delegate = context.coordinator
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = .preferredFont(forTextStyle: .subheadline)
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4)
         view.textContainer.lineFragmentPadding = 0
