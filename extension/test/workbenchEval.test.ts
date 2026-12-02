@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateInWorkbench, isWorkbenchUrl, pickWorkbenchPage, raiseWorkbenchPage, stampWorkbenchByToken, workbenchEvalAvailable } from "../src/workbenchEval";
+import { evaluateInWorkbench, findPageWithMarker, isWorkbenchUrl, pickWorkbenchPage, raiseWorkbenchPage, stampWorkbenchByOwnerWindow, stampWorkbenchByToken, workbenchEvalAvailable } from "../src/workbenchEval";
 
 const WORKBENCH = "vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html";
 
@@ -7,6 +7,7 @@ function page(opts: {
   title?: string;
   stamp?: string;
   token?: string;
+  marker?: string;
   vscodeWindowId?: string;
   url?: string;
   onFocus?: () => void;
@@ -15,6 +16,10 @@ function page(opts: {
   return {
     getURL: () => opts.url ?? WORKBENCH,
     executeJavaScript: async (source: string) => {
+      if (source.includes("armada-claim-marker") || (source.includes("indexOf") && source.includes("HIT") && opts.marker && source.includes(JSON.stringify(opts.marker)))) {
+        const marker = opts.marker ?? "";
+        return marker && source.includes(JSON.stringify(marker)) ? "HIT" : "MISS";
+      }
       if (source.includes("indexOf") && source.includes("HIT")) {
         const token = opts.token ?? "";
         return token && source.includes(JSON.stringify(token)) ? "HIT" : "MISS";
@@ -161,6 +166,91 @@ describe("workbench eval", () => {
     expect(writes).toEqual([]);
     const none = [page({ title: "", writes }), page({ title: "", writes })];
     expect(await stampWorkbenchByToken(none, "sess-chatkit", "armada-win:sess-chatkit")).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+
+  test("a single workbench page is used even when the title is empty and the folder is set, as with one window under lock", async () => {
+    const pages = [page({ title: "" })];
+    expect(await pickWorkbenchPage(pages, { windowId: "sess-chatkit", workspaceFolder: "chatkit-middleware" })).toBe(pages[0]);
+  });
+
+  test("two pages stamped with the requested window id are treated as the same window, not an ambiguous miss", async () => {
+    const main = page({ stamp: "sess-chatkit", title: "" });
+    const extra = page({ stamp: "sess-chatkit", title: "" });
+    const other = page({ stamp: "sess-finclip", title: "" });
+    const winA = { show() {}, focus() {}, getTitle: () => "", mainWebContents: main };
+    const winB = { show() {}, focus() {}, getTitle: () => "", mainWebContents: other };
+    const from = (candidate: typeof main) => candidate === other ? winB : winA;
+    const picked = await pickWorkbenchPage([other, extra, main], { windowId: "sess-chatkit", workspaceFolder: "chatkit-middleware" }, from);
+    expect(picked).toBe(main);
+  });
+
+  test("does not pick when the same stamp appears on two different BrowserWindows", async () => {
+    const a = page({ stamp: "sess-chatkit", title: "" });
+    const b = page({ stamp: "sess-chatkit", title: "" });
+    const winA = { show() {}, focus() {}, getTitle: () => "" };
+    const winB = { show() {}, focus() {}, getTitle: () => "" };
+    const from = (candidate: typeof a) => candidate === a ? winA : winB;
+    expect(await pickWorkbenchPage([a, b], { windowId: "sess-chatkit" }, from)).toBeNull();
+  });
+
+  test("under lock, uses the Electron window title when document.title is empty", async () => {
+    const finclip = page({ title: "" });
+    const chatkit = page({ title: "" });
+    const from = (candidate: typeof finclip) => ({
+      show() {},
+      focus() {},
+      getTitle: () => candidate === chatkit
+        ? "index.ts - chatkit-middleware - Grok Build"
+        : "README.md - finclip - Grok Build",
+    });
+    const picked = await pickWorkbenchPage([finclip, chatkit], { windowId: "sess-chatkit", workspaceFolder: "chatkit-middleware" }, from);
+    expect(picked).toBe(chatkit);
+  });
+
+  test("a title that is only the product name is not a workspace match", async () => {
+    const pages = [
+      page({ title: "Grok Build" }),
+      page({ title: "Grok Build" }),
+    ];
+    expect(await pickWorkbenchPage(pages, { workspaceFolder: "chatkit-middleware" })).toBeNull();
+  });
+
+  test("stampWorkbenchByOwnerWindow stamps only the workbench pages of the owner window", async () => {
+    const writesOwner: string[] = [];
+    const writesOther: string[] = [];
+    const writesWebview: string[] = [];
+    const ownerWorkbench = page({ title: "", writes: writesOwner });
+    const ownerExtra = page({ title: "", writes: writesOwner });
+    const otherWorkbench = page({ title: "", writes: writesOther });
+    const webview = page({ url: "vscode-webview://claim", marker: "armada-claim-marker-abc", writes: writesWebview });
+    const winOwner = { show() {}, focus() {}, getTitle: () => "", mainWebContents: ownerWorkbench };
+    const winOther = { show() {}, focus() {}, getTitle: () => "", mainWebContents: otherWorkbench };
+    const from = (candidate: typeof ownerWorkbench) => {
+      if (candidate === otherWorkbench) return winOther;
+      return winOwner;
+    };
+    const found = await findPageWithMarker([ownerWorkbench, otherWorkbench, webview], "armada-claim-marker-abc");
+    expect(found).toBe(webview);
+    expect(await stampWorkbenchByOwnerWindow(
+      [ownerWorkbench, ownerExtra, otherWorkbench],
+      "sess-chatkit",
+      webview,
+      from,
+    )).toBe(true);
+    expect(writesOwner).toEqual(["sess-chatkit", "sess-chatkit"]);
+    expect(writesOther).toEqual([]);
+    expect(writesWebview).toEqual([]);
+  });
+
+  test("stampWorkbenchByOwnerWindow fails closed when the marker hits two pages or none", async () => {
+    const writes: string[] = [];
+    const a = page({ marker: "armada-claim-marker-abc", url: "vscode-webview://a", writes });
+    const b = page({ marker: "armada-claim-marker-abc", url: "vscode-webview://b", writes });
+    expect(await findPageWithMarker([a, b], "armada-claim-marker-abc")).toBeNull();
+    expect(await findPageWithMarker([page({ title: "" })], "armada-claim-marker-abc")).toBeNull();
+    expect(await stampWorkbenchByOwnerWindow([page({ title: "", writes })], "sess-chatkit", a, () => null)).toBe(false);
     expect(writes).toEqual([]);
   });
 

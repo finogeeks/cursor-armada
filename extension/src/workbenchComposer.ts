@@ -124,8 +124,11 @@ export async function withWorkbenchThenKeys(
   inProcess: () => Promise<{ ok: boolean; reason?: string }>,
   keys: () => Promise<{ ok: boolean; reason?: string }>,
   allowKeys: boolean,
+  /** 必须已经能精确举起目标窗，并且系统此时收得到按键。锁屏或选不中时不要再走注定失败的 AX。 */
+  canSendKeys?: () => Promise<boolean>,
 ): Promise<{ ok: boolean; reason?: string }> {
   const first = await inProcess();
   if (first.ok || first.reason !== "WORKBENCH_UNAVAILABLE" || !allowKeys) return first;
+  if (canSendKeys && !(await canSendKeys())) return first;
   return keys();
 }

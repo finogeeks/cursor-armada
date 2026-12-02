@@ -75,6 +75,7 @@ async function readTitle(
  * 多窗口时不能拿 vscodeWindowId 去对 sessionId：前者是数字窗号，后者是 UUID，永远对不上，
  * 选窗失败后按键会打进刚刚在前台的另一扇 Cursor 窗。
  * 先看本窗写过的 data-armada-window-id，再按工作区标题切段精确匹配。
+ * 同一扇 BrowserWindow 上盖了相同印章的多页不算歧义；只有一扇工作台页时即使没章、标题为空也用它。
  */
 export async function pickWorkbenchPage(
   pages: WorkbenchPage[],
@@ -92,7 +93,11 @@ export async function pickWorkbenchPage(
       if ((await readStamp(page)) === windowId) stamped.push(page);
     }
     if (stamped.length === 1) return stamped[0] ?? null;
-    if (stamped.length > 1) return null;
+    if (stamped.length > 1) {
+      const same = uniqueWindowGroup(stamped, fromWebContents);
+      if (same) return preferredPage(same, fromWebContents);
+      return null;
+    }
   }
 
   if (folder) {
@@ -104,9 +109,43 @@ export async function pickWorkbenchPage(
     if (hits.length > 1) return null;
   }
 
-  if (pages.length === 1 && !folder && !windowId) return pages[0] ?? null;
-  if (pages.length === 1 && !folder) return pages[0] ?? null;
+  if (pages.length === 1) return pages[0] ?? null;
   return null;
+}
+
+function uniqueWindowGroup(
+  pages: WorkbenchPage[],
+  fromWebContents?: (page: WorkbenchPage) => FocusableWindow | null | undefined,
+): WorkbenchPage[] | null {
+  if (!fromWebContents) return pages;
+  const groups = new Map<FocusableWindow, WorkbenchPage[]>();
+  const orphans: WorkbenchPage[] = [];
+  for (const page of pages) {
+    const win = fromWebContents(page) ?? null;
+    if (!win) {
+      orphans.push(page);
+      continue;
+    }
+    const list = groups.get(win) ?? [];
+    list.push(page);
+    groups.set(win, list);
+  }
+  if (orphans.length > 0 && groups.size > 0) return null;
+  if (groups.size > 1) return null;
+  if (groups.size === 1) return [...groups.values()][0] ?? null;
+  return orphans.length > 0 ? orphans : null;
+}
+
+function preferredPage(
+  pages: WorkbenchPage[],
+  fromWebContents?: (page: WorkbenchPage) => FocusableWindow | null | undefined,
+): WorkbenchPage | null {
+  if (pages.length === 0) return null;
+  for (const page of pages) {
+    const win = fromWebContents?.(page);
+    if (win?.mainWebContents === page) return page;
+  }
+  return pages[0] ?? null;
 }
 
 export function workbenchEvalAvailable(): boolean {
@@ -117,16 +156,49 @@ export function workbenchEvalAvailable(): boolean {
   });
 }
 
+type ElectronFocus = ElectronLike & {
+  BrowserWindow?: {
+    fromWebContents?: (page: Page) => (FocusableWindow & { webContents?: Page }) | null;
+  };
+};
+
+function fromElectronWindow(page: WorkbenchPage): FocusableWindow | null {
+  const electron = loadElectron() as ElectronFocus | null;
+  try {
+    const win = electron?.BrowserWindow?.fromWebContents?.(page) ?? null;
+    if (!win) return null;
+    return {
+      show: () => { win.show(); },
+      focus: () => { win.focus(); },
+      restore: () => { win.restore?.(); },
+      isMinimized: () => win.isMinimized?.() ?? false,
+      getTitle: () => win.getTitle?.() ?? "",
+      mainWebContents: win.webContents,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function allWorkbenchPages(): WorkbenchPage[] {
+  const electron = loadElectron();
+  return (electron?.webContents?.getAllWebContents?.() ?? []).filter((page) => {
+    try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
+  }) as WorkbenchPage[];
+}
+
+function allPages(): WorkbenchPage[] {
+  const electron = loadElectron();
+  return (electron?.webContents?.getAllWebContents?.() ?? []) as WorkbenchPage[];
+}
+
 /**
  * 在本窗口的工作台页面里执行表达式。扩展宿主没有 DOM，借 Electron 的页面句柄。
  * 没有页面句柄时失败，调用方不得改走调试口。
  */
 export async function evaluateInWorkbench(source: string, target?: string | WorkbenchTarget): Promise<string> {
-  const electron = loadElectron();
-  const pages = (electron?.webContents?.getAllWebContents?.() ?? []).filter((page) => {
-    try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
-  }) as WorkbenchPage[];
-  const page = await pickWorkbenchPage(pages, target);
+  const pages = allWorkbenchPages();
+  const page = await pickWorkbenchPage(pages, target, fromElectronWindow);
   if (!page) throw new Error("ASK_PAGE_UNREACHABLE");
   const value = await page.executeJavaScript(source, true);
   return typeof value === "string" ? value : JSON.stringify(value ?? null);
@@ -138,6 +210,8 @@ export type FocusableWindow = {
   restore?: () => void;
   isMinimized?: () => boolean;
   getTitle?: () => string;
+  /** 这一扇 BrowserWindow 的主 webContents，用来在同窗多页里选主工作台。 */
+  mainWebContents?: unknown;
 };
 
 export type WorkbenchPage = Page & {
@@ -179,23 +253,12 @@ export async function raiseWorkbenchPage(
   return false;
 }
 
-type ElectronFocus = ElectronLike & {
-  BrowserWindow?: { fromWebContents?: (page: Page) => FocusableWindow | null };
-};
-
 /** 聚焦本扩展所在的 Cursor 窗口。失败时返回 false，调用方再走后备路径。 */
 export async function focusWorkbenchWindow(windowId?: string, workspaceFolder?: string): Promise<boolean> {
   const electron = loadElectron() as ElectronFocus | null;
   const pages = (electron?.webContents?.getAllWebContents?.() ?? []) as WorkbenchPage[];
-  return raiseWorkbenchPage(pages, { windowId, workspaceFolder }, (page) => {
-    try {
-      return electron?.BrowserWindow?.fromWebContents?.(page) ?? null;
-    } catch {
-      return null;
-    }
-  });
+  return raiseWorkbenchPage(pages, { windowId, workspaceFolder }, fromElectronWindow);
 }
-
 
 type DebuggablePage = WorkbenchPage & {
   debugger?: {
@@ -207,11 +270,8 @@ type DebuggablePage = WorkbenchPage & {
 };
 
 async function pickTargetPage(target?: string | WorkbenchTarget): Promise<DebuggablePage | null> {
-  const electron = loadElectron();
-  const pages = (electron?.webContents?.getAllWebContents?.() ?? []).filter((page) => {
-    try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
-  }) as WorkbenchPage[];
-  return (await pickWorkbenchPage(pages, target)) as DebuggablePage | null;
+  const pages = allWorkbenchPages();
+  return (await pickWorkbenchPage(pages, target, fromElectronWindow)) as DebuggablePage | null;
 }
 
 /**
@@ -284,14 +344,58 @@ export async function stampWorkbenchByToken(
   return true;
 }
 
-/** 启动时给本窗工作台盖章。已经盖过就跳过。认不出唯一匹配时返回 false。 */
-export async function ensureWorkbenchStamp(windowId: string, token: string): Promise<boolean> {
-  const electron = loadElectron();
-  const pages = (electron?.webContents?.getAllWebContents?.() ?? []).filter((page) => {
+/** 在本扩展创建的短命 webview 里找唯一标记，用来认出「这一扇」BrowserWindow。 */
+export async function findPageWithMarker(pages: WorkbenchPage[], marker: string): Promise<WorkbenchPage | null> {
+  const mark = marker.trim();
+  if (!mark) return null;
+  const expr = `(function () {
+    var attr = document.documentElement && document.documentElement.getAttribute("data-armada-claim");
+    if (!attr && document.body) attr = document.body.getAttribute("data-armada-claim");
+    if (attr === ${JSON.stringify(mark)}) return "HIT";
+    return document.body && String(document.body.innerText || "").indexOf(${JSON.stringify(mark)}) >= 0 ? "HIT" : "MISS";
+  })()`;
+  const hits: WorkbenchPage[] = [];
+  for (const page of pages) {
+    try {
+      const value = await page.executeJavaScript(expr, true);
+      if (value === "HIT") hits.push(page);
+    } catch {
+      /* skip pages that cannot evaluate */
+    }
+  }
+  return hits.length === 1 ? hits[0] ?? null : null;
+}
+
+/**
+ * 按短命 webview 所在的 BrowserWindow，给同一扇窗里所有工作台页盖上本窗 sessionId。
+ * 不读状态栏、不猜标题；认不出所属窗或没有工作台页就失败。
+ */
+export async function stampWorkbenchByOwnerWindow(
+  pages: WorkbenchPage[],
+  windowId: string,
+  owner: WorkbenchPage,
+  fromWebContents: (page: WorkbenchPage) => FocusableWindow | null | undefined,
+): Promise<boolean> {
+  const id = windowId.trim();
+  if (!id) return false;
+  const ownerWin = fromWebContents(owner) ?? null;
+  if (!ownerWin) return false;
+  const workbench = pages.filter((page) => {
     try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
-  }) as WorkbenchPage[];
+  });
+  const same = workbench.filter((page) => fromWebContents(page) === ownerWin);
+  if (same.length === 0) return false;
+  for (const page of same) {
+    await page.executeJavaScript(windowStampWriteExpression(id), true);
+  }
+  return true;
+}
+
+/** 启动或提交前给本窗工作台盖章。已经能按章（或仅一页）认出就跳过。多窗不再靠状态栏 innerText。 */
+export async function ensureWorkbenchStamp(windowId: string, _token?: string): Promise<boolean> {
+  const pages = allWorkbenchPages();
   if (pages.length === 0) return false;
-  const already = await pickWorkbenchPage(pages, { windowId });
+  const already = await pickWorkbenchPage(pages, { windowId }, fromElectronWindow);
   if (already) return true;
   if (pages.length === 1) {
     try {
@@ -301,5 +405,35 @@ export async function ensureWorkbenchStamp(windowId: string, token: string): Pro
       return false;
     }
   }
-  return stampWorkbenchByToken(pages, windowId, token);
+  return false;
+}
+
+/**
+ * 在本窗放一个只属于这一扇窗的短命 webview，用它的 BrowserWindow 给工作台盖章。
+ * 激活时和每次进程内提交前都可以再跑，reload 丢章后能补盖。
+ */
+export async function claimWorkbenchForThisWindow(
+  windowId: string,
+  deps: {
+    revealMarker: (marker: string) => Promise<{ dispose: () => void }>;
+    sleep: (ms: number) => Promise<void>;
+  },
+): Promise<boolean> {
+  const id = windowId.trim();
+  if (!id) return false;
+  if (await ensureWorkbenchStamp(id)) return true;
+  const marker = `armada-claim-marker:${id}:${Date.now().toString(36)}`;
+  const handle = await deps.revealMarker(marker);
+  try {
+    for (const delay of [50, 200, 800]) {
+      await deps.sleep(delay);
+      if (await ensureWorkbenchStamp(id)) return true;
+      const owner = await findPageWithMarker(allPages(), marker);
+      if (!owner) continue;
+      if (await stampWorkbenchByOwnerWindow(allWorkbenchPages(), id, owner, fromElectronWindow)) return true;
+    }
+    return false;
+  } finally {
+    try { handle.dispose(); } catch { /* already gone */ }
+  }
 }

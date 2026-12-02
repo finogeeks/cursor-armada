@@ -18,7 +18,7 @@ import { beginComposerCreateNew } from "./commandSubmit";
 import { readCursorModelCatalog } from "./cursorModels";
 import { createMacKeySender, macOpenCursorWorkspaceArgs, type MacKeyDeps } from "./macComposerKeys";
 import { followupWindowTitle } from "./cdpPage";
-import { evaluateInWorkbench, ensureWorkbenchStamp, focusWorkbenchWindow, insertTextInWorkbench, pasteInWorkbench } from "./workbenchEval";
+import { claimWorkbenchForThisWindow, evaluateInWorkbench, focusWorkbenchWindow, insertTextInWorkbench, pasteInWorkbench } from "./workbenchEval";
 import { submitAskOnPage } from "./askPage";
 import { submitOpenedComposerInWorkbench, withWorkbenchThenKeys } from "./workbenchComposer";
 import { createOsClipboardWriter } from "./osClipboard";
@@ -388,24 +388,34 @@ export function activate(context: vscode.ExtensionContext): void {
   const executeCommand = (command: string, ...args: unknown[]) =>
     Promise.resolve(vscode.commands.executeCommand(command, ...args));
 
+  const revealWorkbenchMarker = async (marker: string) => {
+    const escaped = marker.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    const panel = vscode.window.createWebviewPanel(
+      "armada.workbenchClaim",
+      "Armada",
+      { viewColumn: vscode.ViewColumn.Active, preserveFocus: true },
+      { enableScripts: false, retainContextWhenHidden: true },
+    );
+    panel.webview.html = `<!DOCTYPE html><html data-armada-claim="${escaped}"><body data-armada-claim="${escaped}">${escaped}</body></html>`;
+    return { dispose: () => { try { panel.dispose(); } catch { /* already gone */ } } };
+  };
+  const claimThisWorkbench = () => claimWorkbenchForThisWindow(windowId, {
+    revealMarker: revealWorkbenchMarker,
+    sleep: sleepMs,
+  });
+
   void (async () => {
-    const token = `armada-win:${windowId}`;
-    const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 0);
-    item.text = token;
-    item.show();
     try {
-      for (const delay of [120, 400]) {
+      for (const delay of [120, 400, 1500]) {
         await sleepMs(delay);
-        if (await ensureWorkbenchStamp(windowId, token)) {
+        if (await claimThisWorkbench()) {
           log("workbench stamp ready");
           return;
         }
       }
-      log("workbench stamp not unique; locked multi-window submit will fail closed");
+      log("workbench stamp not claimed; in-process submit will retry before sending");
     } catch (e) {
       log(`workbench stamp failed: ${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      item.dispose();
     }
   })();
 
@@ -458,6 +468,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const writer = createOsClipboardWriter();
       const runInProcess = async () => {
         try {
+          await claimThisWorkbench();
           const submitted = await submitFollowupInProcess({
             executeCommand,
             sleep: sleepMs,
@@ -533,7 +544,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       };
       try {
-        return await withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys);
+        return await withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys, () => focusWorkbenchWindow(windowId, target.workspaceFolder));
       } finally {
         await writer.close();
       }
@@ -542,6 +553,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const target = thisWorkbenchTarget();
       const runInProcess = async () => {
         try {
+          await claimThisWorkbench();
           if (args.kind === "plan") {
             const submitted = await submitPlanBuildOnPage({
               executeCommand,
@@ -606,7 +618,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       };
       // Created Plan Build 没有可靠的系统按键路径，认不出工作台就失败上报。
-      return withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys && args.kind !== "plan");
+      return withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys && args.kind !== "plan", () => focusWorkbenchWindow(windowId, target.workspaceFolder));
     },
     bindKnown: ({ runId, conversationId, workspaceRoot }) => {
       const run = pendingRuns.find((r) => r.runId === runId);

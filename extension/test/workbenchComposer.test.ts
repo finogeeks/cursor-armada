@@ -124,6 +124,28 @@ describe("withWorkbenchThenKeys", () => {
     expect(result).toEqual({ ok: false, reason: "WORKBENCH_UNAVAILABLE" });
     expect(keys).toBe(0);
   });
+
+  test("does not fall back to keys when the exact window cannot be raised", async () => {
+    let keys = 0;
+    const result = await withWorkbenchThenKeys(
+      async () => ({ ok: false, reason: "WORKBENCH_UNAVAILABLE" }),
+      async () => { keys += 1; return { ok: false, reason: "FOCUS_LOST" }; },
+      true,
+      async () => false,
+    );
+    expect(result).toEqual({ ok: false, reason: "WORKBENCH_UNAVAILABLE" });
+    expect(keys).toBe(0);
+  });
+
+  test("falls back to keys only after the exact window can be raised", async () => {
+    const result = await withWorkbenchThenKeys(
+      async () => ({ ok: false, reason: "WORKBENCH_UNAVAILABLE" }),
+      async () => ({ ok: true }),
+      true,
+      async () => true,
+    );
+    expect(result).toEqual({ ok: true });
+  });
 });
 
 describe("submitPlanBuildOnPage", () => {
