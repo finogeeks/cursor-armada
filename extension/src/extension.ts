@@ -18,7 +18,7 @@ import { beginComposerCreateNew } from "./commandSubmit";
 import { readCursorModelCatalog } from "./cursorModels";
 import { createMacKeySender, macOpenCursorWorkspaceArgs, macTargetWindowHasFocus, type MacKeyDeps } from "./macComposerKeys";
 import { followupWindowTitle } from "./cdpPage";
-import { claimWorkbenchForThisWindow, evaluateInWorkbench, focusWorkbenchWindow, insertTextInWorkbench, pasteInWorkbench } from "./workbenchEval";
+import { claimWorkbenchForThisWindow, evaluateInWorkbench, focusWorkbenchWindow, insertTextInWorkbench, pasteInWorkbench, setWorkbenchEvalLog } from "./workbenchEval";
 import { submitAskOnPage } from "./askPage";
 import { canFallbackToOsKeys, submitOpenedComposerInWorkbench, withWorkbenchThenKeys } from "./workbenchComposer";
 import { createOsClipboardWriter } from "./osClipboard";
@@ -69,6 +69,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const out = vscode.window.createOutputChannel("Armada");
   const log = (s: string) => out.appendLine(`[${new Date().toLocaleTimeString()}] ${s}`);
+  setWorkbenchEvalLog(log);
   context.subscriptions.push(out);
 
   const config = loadConfig();
@@ -388,20 +389,21 @@ export function activate(context: vscode.ExtensionContext): void {
   const executeCommand = (command: string, ...args: unknown[]) =>
     Promise.resolve(vscode.commands.executeCommand(command, ...args));
 
-  const revealWorkbenchMarker = async (marker: string) => {
-    const escaped = marker.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const revealWorkbenchClaim = async (token: { title: string; marker: string }) => {
     const panel = vscode.window.createWebviewPanel(
       "armada.workbenchClaim",
-      "Armada",
+      token.title,
       { viewColumn: vscode.ViewColumn.Active, preserveFocus: true },
       { enableScripts: false, retainContextWhenHidden: true },
     );
-    panel.webview.html = `<!DOCTYPE html><html data-armada-claim="${escaped}"><body data-armada-claim="${escaped}">${escaped}</body></html>`;
+    // 不依赖 HTML 是否画出来；认窗靠 Electron 标题。
+    panel.webview.html = "<!DOCTYPE html><html><body></body></html>";
     return { dispose: () => { try { panel.dispose(); } catch { /* already gone */ } } };
   };
   const claimThisWorkbench = () => claimWorkbenchForThisWindow(windowId, {
-    revealMarker: revealWorkbenchMarker,
+    revealClaim: revealWorkbenchClaim,
     sleep: sleepMs,
+    log,
   });
 
   void (async () => {
@@ -468,7 +470,8 @@ export function activate(context: vscode.ExtensionContext): void {
       const writer = createOsClipboardWriter();
       const runInProcess = async () => {
         try {
-          await claimThisWorkbench();
+          const claimed = await claimThisWorkbench();
+          if (!claimed) log("followup claim did not stamp this window; submit will try pick anyway");
           const submitted = await submitFollowupInProcess({
             executeCommand,
             sleep: sleepMs,
@@ -556,7 +559,8 @@ export function activate(context: vscode.ExtensionContext): void {
       const target = thisWorkbenchTarget();
       const runInProcess = async () => {
         try {
-          await claimThisWorkbench();
+          const claimed = await claimThisWorkbench();
+          if (!claimed) log("ask/plan claim did not stamp this window; submit will try pick anyway");
           if (args.kind === "plan") {
             const submitted = await submitPlanBuildOnPage({
               executeCommand,

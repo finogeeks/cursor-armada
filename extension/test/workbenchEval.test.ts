@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateInWorkbench, findPageWithMarker, isWorkbenchUrl, pickWorkbenchPage, raiseWorkbenchPage, stampWorkbenchByOwnerWindow, stampWorkbenchByToken, workbenchEvalAvailable } from "../src/workbenchEval";
+import { evaluateInWorkbench, findPageByTitle, findPageWithMarker, isWorkbenchUrl, pickWorkbenchPage, raiseWorkbenchPage, stampWorkbenchByOwnerWindow, stampWorkbenchByToken, workbenchClaimTitle, workbenchEvalAvailable } from "../src/workbenchEval";
 
 const WORKBENCH = "vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html";
 
@@ -9,12 +9,14 @@ function page(opts: {
   token?: string;
   marker?: string;
   vscodeWindowId?: string;
+  electronTitle?: string;
   url?: string;
   onFocus?: () => void;
   writes?: string[];
 }) {
   return {
     getURL: () => opts.url ?? WORKBENCH,
+    getTitle: () => opts.electronTitle ?? "",
     executeJavaScript: async (source: string) => {
       if (source.includes("armada-claim-marker") || (source.includes("indexOf") && source.includes("HIT") && opts.marker && source.includes(JSON.stringify(opts.marker)))) {
         const marker = opts.marker ?? "";
@@ -299,6 +301,82 @@ describe("workbench eval", () => {
       return { show() {}, focus() {}, getTitle: () => "", windowKey: 2, mainWebContents: b };
     };
     expect(await pickWorkbenchPage([a, b], { windowId: "sess-chatkit" }, from)).toBeNull();
+  });
+
+  test("findPageByTitle uses Electron getTitle and does not need the page DOM", async () => {
+    const title = workbenchClaimTitle("sess-chatkit", "abc");
+    const owner = page({ url: "vscode-webview://claim", electronTitle: title });
+    const other = page({ url: "vscode-webview://other", electronTitle: "Armada" });
+    const workbench = page({ title: "" });
+    expect(findPageByTitle([workbench, other, owner], title)).toBe(owner);
+    expect(findPageByTitle([workbench, other], title)).toBeNull();
+    expect(findPageByTitle([owner, page({ url: "vscode-webview://dup", electronTitle: title })], title)).toBeNull();
+  });
+
+  test("stampWorkbenchByOwnerWindow still works when the claim handle is found only by title, not DOM marker", async () => {
+    const writesOwner: string[] = [];
+    const writesOther: string[] = [];
+    const logs: string[] = [];
+    const title = "armada-claim-lock-title";
+    const ownerWorkbench = page({ title: "", writes: writesOwner });
+    const ownerExtra = page({ title: "", writes: writesOwner });
+    const otherWorkbench = page({ title: "", writes: writesOther });
+    const webview = page({ url: "vscode-webview://claim", electronTitle: title, marker: "" });
+    const from = (candidate: typeof ownerWorkbench) => {
+      if (candidate === otherWorkbench) {
+        return { show() {}, focus() {}, getTitle: () => "", mainWebContents: otherWorkbench, windowKey: 2 };
+      }
+      return { show() {}, focus() {}, getTitle: () => "", mainWebContents: ownerWorkbench, windowKey: 1 };
+    };
+    expect(await findPageWithMarker([ownerWorkbench, otherWorkbench, webview], "armada-claim-marker-lock")).toBeNull();
+    expect(findPageByTitle([ownerWorkbench, otherWorkbench, webview], title)).toBe(webview);
+    expect(await stampWorkbenchByOwnerWindow(
+      [ownerWorkbench, ownerExtra, otherWorkbench],
+      "sess-chatkit",
+      webview,
+      from,
+      (line) => logs.push(line),
+    )).toBe(true);
+    expect(writesOwner).toEqual(["sess-chatkit", "sess-chatkit"]);
+    expect(writesOther).toEqual([]);
+    expect(logs.some((line) => line.includes("stamped=2"))).toBe(true);
+  });
+
+  test("stampWorkbenchByOwnerWindow matches workbench pages by vscodeWindowId when fromWebContents misses them", async () => {
+    const writesOwner: string[] = [];
+    const writesOther: string[] = [];
+    const logs: string[] = [];
+    const ownerWorkbench = page({ title: "", writes: writesOwner, vscodeWindowId: "12" });
+    const otherWorkbench = page({ title: "", writes: writesOther, vscodeWindowId: "13" });
+    const webview = page({ url: "vscode-webview://claim", electronTitle: "armada-claim-12" });
+    const from = (candidate: typeof ownerWorkbench) => {
+      if (candidate === webview) {
+        return { show() {}, focus() {}, getTitle: () => "armada-claim-12", mainWebContents: {}, windowKey: 12 };
+      }
+      return null;
+    };
+    expect(await stampWorkbenchByOwnerWindow(
+      [ownerWorkbench, otherWorkbench],
+      "sess-chatkit",
+      webview,
+      from,
+      (line) => logs.push(line),
+    )).toBe(true);
+    expect(writesOwner).toEqual(["sess-chatkit"]);
+    expect(writesOther).toEqual([]);
+    expect(logs.some((line) => line.includes("via vscodeWindowId=12"))).toBe(true);
+  });
+
+  test("does not treat vscodeWindowId as the session stamp when claiming by owner window", async () => {
+    const writes: string[] = [];
+    const workbench = page({ title: "", writes, vscodeWindowId: "sess-chatkit" });
+    const webview = page({ url: "vscode-webview://claim" });
+    const from = (candidate: typeof workbench) => {
+      if (candidate === webview) return { show() {}, focus() {}, getTitle: () => "", windowKey: 12 };
+      return null;
+    };
+    expect(await stampWorkbenchByOwnerWindow([workbench], "sess-chatkit", webview, from)).toBe(false);
+    expect(writes).toEqual([]);
   });
 
 });
