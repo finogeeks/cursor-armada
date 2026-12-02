@@ -1,3 +1,10 @@
+## 2026-12-02 — Android 0.1.21 · 扩展 0.4.84 · iOS TF 51 · 桌面 0.1.0
+
+- 手机看板和详情的时长按本轮 `startedAt` 到 `endedAt`（未结束则到当前时间）计算，运行中每秒跳动。不再用中转每次写入的 `updatedAt`，所以进行中的卡片不会停在 0s。
+- 中台快照带上 `startedAt` / `endedAt`。中转记下这两列；进行中的快照会清掉上一轮结束时间，续聊从新的开始时间重计。
+
+装 `Armada-Remote-0.1.21-release.apk`（versionCode 22），盖掉 **0.1.20**。中台须 overlay 到这一版包装 hub，中转须换上会存 `startedAt` / `endedAt` 的进程。扩展仍是 **0.4.84**，不用 Reload。桌面仍是 **0.1.0**。iOS 源码已对齐，TestFlight 仍是 **51**，这一轮不发。
+
 ## 2026-12-02 — 扩展 0.4.84 · iOS TF 51 · Android 0.1.20 · 桌面 0.1.0
 
 - Mac 续聊按 Cursor 的 bundle id 解析 System Events 进程名，不再写死 `process "Cursor"`。本机 Cursor 3.32 的本地化显示名是 “Grok Build”，0.4.83 会立刻 `FOCUS_LOST`。
@@ -48,6 +55,17 @@ Armada 按 **面** 发版：扩展、桌面、iOS、Android 可以不同号。RE
 ## Unreleased
 
 ---
+
+## 2026-12-02 — Android 0.1.21 · 扩展 0.4.84 · iOS TF 51 · 桌面 0.1.0
+
+### 修复
+
+- 手机时长用本轮开始到结束（未结束则到当前时间），运行中每秒更新。中转的 `updatedAt` 仍是最近一次写入时间，只用于排序，不再当成已运行秒数。
+- 中台 `runToSnap` 带 `startedAt`（`started_at`，没有则 `created_at`）和 `endedAt`。中转持久化这两列；状态回到进行中时清掉结束时间，续聊按新的开始时间计。旧中转或旧包没有这两列时，仍退回 `updatedAt`。
+
+### 操作员注意
+
+装 `Armada-Remote-0.1.21-release.apk`（versionCode 22），盖掉 **0.1.20**。中台须是这一版包装 hub，中转须是会存并回传 `startedAt` / `endedAt` 的进程。只升其中一面，手机时钟不会同时准和会跳。扩展仍是 **0.4.84**，不用 Reload。桌面仍是 **0.1.0**。iOS 源码已对齐，TestFlight 仍是 **51**，这一轮不发。
 
 ## 2026-12-02 — 扩展 0.4.84 · iOS TF 51 · Android 0.1.20 · 桌面 0.1.0
 
