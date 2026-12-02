@@ -1,3 +1,13 @@
+## 2026-12-02 — 扩展 0.4.96 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
+
+### 修复
+
+- 多窗口锁屏时，给本窗工作台盖章曾用每次新建的 Electron 窗口包装对象做引用比较，实际盖不上章，进程内提交会报 `WORKBENCH_UNAVAILABLE`，再回退系统按键则误报 `FOCUS_LOST`。改为按稳定的窗口身份（`windowKey` / 主 webContents）盖章和选页。系统按键只在已经举起目标窗、且操作系统焦点确实在该窗上时才作为后备；锁屏下认不出工作台时保留 `WORKBENCH_UNAVAILABLE`，不再改写成 `FOCUS_LOST`。
+
+### 操作员注意
+
+扩展装 **0.4.96**。中台须是含 `REQUIRED_EXTENSION_VERSION=0.4.96` 的包装 hub，覆盖后 Reload。桌面仍是 **0.1.0**。iOS 仍是 TestFlight **56**。Android 仍是 **0.1.27**（versionCode 28）。中转不用升。锁屏贴图、锁屏下新开窗并可见，仍受操作系统限制。
+
 ## 2026-12-02 — 扩展 0.4.95 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
 
 ### 修复
