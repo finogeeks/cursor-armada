@@ -213,6 +213,49 @@ export function parseFocusedWindow(raw: string): { front: string; window: string
   return front && window ? { front, window, bundleId } : null;
 }
 
+/** 根据一次前台窗探测结果判断键盘焦点是否已经在目标工作区那一扇 Cursor 窗上。不发按键。 */
+export function macWindowFocusMatchesFolder(
+  raw: string,
+  folder: string,
+  opts?: { processName?: string | null },
+): boolean {
+  const name = folder.trim();
+  if (!name) return false;
+  const focus = parseFocusedWindow(raw);
+  if (!focus || !titleMatchesWorkspace(focus.window, name)) return false;
+  if (focus.bundleId) return focus.bundleId === CURSOR_BUNDLE_ID;
+  const processName = opts?.processName;
+  return !!processName && focus.front === processName;
+}
+
+/**
+ * 只读探测：系统此刻能不能把按键打进目标工作区那一扇窗。
+ * 锁屏、AX 列表为空、前台不是 Cursor、或焦点在另一扇窗时返回 false，不抛 FOCUS_LOST。
+ */
+export function macTargetWindowHasFocus(
+  folder: string,
+  exec: (args: string[]) => string = defaultExec,
+): boolean {
+  const name = folder.trim();
+  if (!name) return false;
+  try {
+    const raw = exec(["-e", macFrontFocusedWindowScript()]);
+    if (!parseFocusedWindow(raw)) return false;
+    let processName: string | null | undefined;
+    const focus = parseFocusedWindow(raw);
+    if (focus && !focus.bundleId) {
+      try {
+        processName = parseCursorProcessName(exec(["-e", macResolveCursorProcessNameScript()]));
+      } catch {
+        processName = null;
+      }
+    }
+    return macWindowFocusMatchesFolder(raw, name, { processName });
+  } catch {
+    return false;
+  }
+}
+
 /** `open -b <Cursor bundle> <workspace>` 会复用已打开的那一扇窗并提到前台。 */
 export function macOpenCursorWorkspaceArgs(workspacePath: string): string[] {
   return ["-b", CURSOR_BUNDLE_ID, workspacePath];
@@ -320,18 +363,20 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
 
   /** 前台进程名是 Cursor，且键盘焦点窗口的标题属于目标工作区。AXRaise 成功不代表焦点到了这一扇窗。 */
   async function targetFocused(folder: string): Promise<boolean> {
-    let focus: { front: string; window: string } | null = null;
+    let raw = "";
     try {
-      focus = parseFocusedWindow(exec(["-e", macFrontFocusedWindowScript()]));
+      raw = exec(["-e", macFrontFocusedWindowScript()]);
     } catch {
-      focus = null;
+      lastFocus = "(none)";
+      return false;
     }
+    const focus = parseFocusedWindow(raw);
     lastFocus = focus ? `${focus.front} / ${focus.window}` : "(none)";
-    if (!focus || !titleMatchesWorkspace(focus.window, folder)) return false;
+    if (!focus) return false;
+    let processName: string | null | undefined;
     // 有 bundle id 就认这个，不再拿「第一个同名进程」的名字来否决已经对上的窗。
-    if (focus.bundleId) return focus.bundleId === CURSOR_BUNDLE_ID;
-    const processName = await processNameOnce();
-    return !!processName && focus.front === processName;
+    if (!focus.bundleId) processName = await processNameOnce();
+    return macWindowFocusMatchesFolder(raw, folder, { processName });
   }
 
   async function waitFocused(folder: string): Promise<boolean> {

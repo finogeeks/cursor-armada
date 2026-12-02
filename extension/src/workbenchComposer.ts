@@ -120,6 +120,23 @@ export async function clickPlanBuildInWorkbench(
  * 锁屏优先走进程内提交。只有工作台页认不出时，才允许在能举起目标窗的情况下改走按键。
  * 其它失败必须原样上报，不得改走新建对话或乱打到别的窗。
  */
+/**
+ * Electron 把 BrowserWindow show/focus 成功，并不代表系统键盘已经能打进那一扇窗。
+ * 锁屏时 AX 列表为空，再走按键只会把 WORKBENCH_UNAVAILABLE 改写成 FOCUS_LOST。
+ * 只有举起成功且操作系统焦点已在目标窗上，才允许回退到按键。
+ */
+export async function canFallbackToOsKeys(opts: {
+  raise: () => Promise<boolean>;
+  osHasFocus: () => Promise<boolean>;
+}): Promise<boolean> {
+  try {
+    if (!(await opts.raise())) return false;
+    return await opts.osHasFocus();
+  } catch {
+    return false;
+  }
+}
+
 export async function withWorkbenchThenKeys(
   inProcess: () => Promise<{ ok: boolean; reason?: string }>,
   keys: () => Promise<{ ok: boolean; reason?: string }>,

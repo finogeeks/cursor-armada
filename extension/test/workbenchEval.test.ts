@@ -254,4 +254,51 @@ describe("workbench eval", () => {
     expect(writes).toEqual([]);
   });
 
+  test("stampWorkbenchByOwnerWindow still stamps when fromWebContents returns a new wrapper each call", async () => {
+    const writesOwner: string[] = [];
+    const writesOther: string[] = [];
+    const ownerWorkbench = page({ title: "", writes: writesOwner });
+    const ownerExtra = page({ title: "", writes: writesOwner });
+    const otherWorkbench = page({ title: "", writes: writesOther });
+    const webview = page({ url: "vscode-webview://claim", marker: "armada-claim-marker-abc" });
+    const from = (candidate: typeof ownerWorkbench) => {
+      if (candidate === otherWorkbench) {
+        return { show() {}, focus() {}, getTitle: () => "", mainWebContents: otherWorkbench, windowKey: 2 };
+      }
+      return { show() {}, focus() {}, getTitle: () => "", mainWebContents: ownerWorkbench, windowKey: 1 };
+    };
+    expect(await stampWorkbenchByOwnerWindow(
+      [ownerWorkbench, ownerExtra, otherWorkbench],
+      "sess-chatkit",
+      webview,
+      from,
+    )).toBe(true);
+    expect(writesOwner).toEqual(["sess-chatkit", "sess-chatkit"]);
+    expect(writesOther).toEqual([]);
+  });
+
+  test("two stamped pages still group when fromWebContents returns a new wrapper each call", async () => {
+    const main = page({ stamp: "sess-chatkit", title: "" });
+    const extra = page({ stamp: "sess-chatkit", title: "" });
+    const other = page({ stamp: "sess-finclip", title: "" });
+    const from = (candidate: typeof main) => {
+      if (candidate === other) {
+        return { show() {}, focus() {}, getTitle: () => "", mainWebContents: other, windowKey: 2 };
+      }
+      return { show() {}, focus() {}, getTitle: () => "", mainWebContents: main, windowKey: 1 };
+    };
+    const picked = await pickWorkbenchPage([other, extra, main], { windowId: "sess-chatkit", workspaceFolder: "chatkit-middleware" }, from);
+    expect(picked).toBe(main);
+  });
+
+  test("does not pick when the same stamp is on two windows even if wrappers are fresh objects", async () => {
+    const a = page({ stamp: "sess-chatkit", title: "" });
+    const b = page({ stamp: "sess-chatkit", title: "" });
+    const from = (candidate: typeof a) => {
+      if (candidate === a) return { show() {}, focus() {}, getTitle: () => "", windowKey: 1, mainWebContents: a };
+      return { show() {}, focus() {}, getTitle: () => "", windowKey: 2, mainWebContents: b };
+    };
+    expect(await pickWorkbenchPage([a, b], { windowId: "sess-chatkit" }, from)).toBeNull();
+  });
+
 });

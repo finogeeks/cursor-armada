@@ -118,7 +118,7 @@ function uniqueWindowGroup(
   fromWebContents?: (page: WorkbenchPage) => FocusableWindow | null | undefined,
 ): WorkbenchPage[] | null {
   if (!fromWebContents) return pages;
-  const groups = new Map<FocusableWindow, WorkbenchPage[]>();
+  const groups: { win: FocusableWindow; pages: WorkbenchPage[] }[] = [];
   const orphans: WorkbenchPage[] = [];
   for (const page of pages) {
     const win = fromWebContents(page) ?? null;
@@ -126,13 +126,13 @@ function uniqueWindowGroup(
       orphans.push(page);
       continue;
     }
-    const list = groups.get(win) ?? [];
-    list.push(page);
-    groups.set(win, list);
+    const existing = groups.find((group) => sameFocusableWindow(group.win, win));
+    if (existing) existing.pages.push(page);
+    else groups.push({ win, pages: [page] });
   }
-  if (orphans.length > 0 && groups.size > 0) return null;
-  if (groups.size > 1) return null;
-  if (groups.size === 1) return [...groups.values()][0] ?? null;
+  if (orphans.length > 0 && groups.length > 0) return null;
+  if (groups.length > 1) return null;
+  if (groups.length === 1) return groups[0]?.pages ?? null;
   return orphans.length > 0 ? orphans : null;
 }
 
@@ -167,6 +167,7 @@ function fromElectronWindow(page: WorkbenchPage): FocusableWindow | null {
   try {
     const win = electron?.BrowserWindow?.fromWebContents?.(page) ?? null;
     if (!win) return null;
+    const nativeId = (win as { id?: unknown }).id;
     return {
       show: () => { win.show(); },
       focus: () => { win.focus(); },
@@ -174,6 +175,7 @@ function fromElectronWindow(page: WorkbenchPage): FocusableWindow | null {
       isMinimized: () => win.isMinimized?.() ?? false,
       getTitle: () => win.getTitle?.() ?? "",
       mainWebContents: win.webContents,
+      windowKey: typeof nativeId === "number" || typeof nativeId === "string" ? nativeId : undefined,
     };
   } catch {
     return null;
@@ -212,7 +214,21 @@ export type FocusableWindow = {
   getTitle?: () => string;
   /** 这一扇 BrowserWindow 的主 webContents，用来在同窗多页里选主工作台。 */
   mainWebContents?: unknown;
+  /**
+   * 稳定的窗口身份。生产里 fromElectronWindow 每次返回新包装对象，
+   * 比较窗口时必须用这个或 mainWebContents，不能用包装对象的引用相等。
+   */
+  windowKey?: string | number;
 };
+
+/** 同一扇 BrowserWindow 的两次包装是否指向同一窗。 */
+export function sameFocusableWindow(a: FocusableWindow | null | undefined, b: FocusableWindow | null | undefined): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.windowKey != null && b.windowKey != null && a.windowKey === b.windowKey) return true;
+  if (a.mainWebContents != null && b.mainWebContents != null && a.mainWebContents === b.mainWebContents) return true;
+  return false;
+}
 
 export type WorkbenchPage = Page & {
   focus?: () => void;
@@ -383,7 +399,7 @@ export async function stampWorkbenchByOwnerWindow(
   const workbench = pages.filter((page) => {
     try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
   });
-  const same = workbench.filter((page) => fromWebContents(page) === ownerWin);
+  const same = workbench.filter((page) => sameFocusableWindow(fromWebContents(page), ownerWin));
   if (same.length === 0) return false;
   for (const page of same) {
     await page.executeJavaScript(windowStampWriteExpression(id), true);

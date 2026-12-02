@@ -16,11 +16,11 @@ import { execFileSync } from "child_process";
 import { submitFollowupByKeys, submitFollowupInProcess } from "./commandFollowup";
 import { beginComposerCreateNew } from "./commandSubmit";
 import { readCursorModelCatalog } from "./cursorModels";
-import { createMacKeySender, macOpenCursorWorkspaceArgs, type MacKeyDeps } from "./macComposerKeys";
+import { createMacKeySender, macOpenCursorWorkspaceArgs, macTargetWindowHasFocus, type MacKeyDeps } from "./macComposerKeys";
 import { followupWindowTitle } from "./cdpPage";
 import { claimWorkbenchForThisWindow, evaluateInWorkbench, focusWorkbenchWindow, insertTextInWorkbench, pasteInWorkbench } from "./workbenchEval";
 import { submitAskOnPage } from "./askPage";
-import { submitOpenedComposerInWorkbench, withWorkbenchThenKeys } from "./workbenchComposer";
+import { canFallbackToOsKeys, submitOpenedComposerInWorkbench, withWorkbenchThenKeys } from "./workbenchComposer";
 import { createOsClipboardWriter } from "./osClipboard";
 import { createWinKeySender } from "./winComposerKeys";
 import { retireWinResident } from "./winResident";
@@ -544,7 +544,10 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       };
       try {
-        return await withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys, () => focusWorkbenchWindow(windowId, target.workspaceFolder));
+        return await withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys, () => canFallbackToOsKeys({
+          raise: () => focusWorkbenchWindow(windowId, target.workspaceFolder),
+          osHasFocus: async () => process.platform !== "darwin" || macTargetWindowHasFocus(target.workspaceFolder ?? ""),
+        }));
       } finally {
         await writer.close();
       }
@@ -618,7 +621,10 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       };
       // Created Plan Build 没有可靠的系统按键路径，认不出工作台就失败上报。
-      return withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys && args.kind !== "plan", () => focusWorkbenchWindow(windowId, target.workspaceFolder));
+      return withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys && args.kind !== "plan", () => canFallbackToOsKeys({
+          raise: () => focusWorkbenchWindow(windowId, target.workspaceFolder),
+          osHasFocus: async () => process.platform !== "darwin" || macTargetWindowHasFocus(target.workspaceFolder ?? ""),
+        }));
     },
     bindKnown: ({ runId, conversationId, workspaceRoot }) => {
       const run = pendingRuns.find((r) => r.runId === runId);

@@ -14,6 +14,8 @@ import {
   macOpenCursorWorkspaceArgs,
   macRaiseWindowByPidScript,
   macResolveCursorProcessNameScript,
+  macTargetWindowHasFocus,
+  macWindowFocusMatchesFolder,
   parseCursorProcessName,
   parseCursorWindowList,
   parseCursorWindowNames,
@@ -557,5 +559,44 @@ describe("mac composer keys", () => {
     });
     await expect(sender.paste()).rejects.toThrow("FOCUS_LOST");
     expect(lines.some((l) => l.includes(a) && l.includes(b))).toBe(true);
+  });
+});
+
+describe("macTargetWindowHasFocus", () => {
+  const chatkit = "index.ts — chatkit-middleware (Workspace) — Grok Build";
+  const finclip = "README.md — finclip — Grok Build";
+
+  test("matches the focused Cursor window by title and bundle id", () => {
+    const raw = `Grok Build\n${chatkit}\n${CURSOR_BUNDLE_ID}`;
+    expect(macWindowFocusMatchesFolder(raw, "chatkit-middleware")).toBe(true);
+    expect(macTargetWindowHasFocus("chatkit-middleware", () => raw)).toBe(true);
+  });
+
+  test("returns false when the focused window belongs to another workspace", () => {
+    const raw = `Grok Build\n${finclip}\n${CURSOR_BUNDLE_ID}`;
+    expect(macWindowFocusMatchesFolder(raw, "chatkit-middleware")).toBe(false);
+    expect(macTargetWindowHasFocus("chatkit-middleware", () => raw)).toBe(false);
+  });
+
+  test("returns false when the frontmost app is not Cursor, as under lock", () => {
+    const raw = `loginwindow\n\n`;
+    expect(macWindowFocusMatchesFolder(raw, "chatkit-middleware")).toBe(false);
+    expect(macTargetWindowHasFocus("chatkit-middleware", () => raw)).toBe(false);
+  });
+
+  test("returns false when osascript cannot read the focused window", () => {
+    expect(macTargetWindowHasFocus("chatkit-middleware", () => { throw new Error("osascript: -1719"); })).toBe(false);
+  });
+
+  test("matches by process name when the probe has no bundle id", () => {
+    const raw = `Grok Build\n${chatkit}\n`;
+    expect(macWindowFocusMatchesFolder(raw, "chatkit-middleware", { processName: "Grok Build" })).toBe(true);
+    expect(macWindowFocusMatchesFolder(raw, "chatkit-middleware")).toBe(false);
+    expect(macTargetWindowHasFocus("chatkit-middleware", (args) => {
+      const script = args[1] ?? "";
+      if (script.includes("AXFocusedWindow")) return raw;
+      if (script.includes("bundle identifier") || script.includes("hits to every process")) return "Grok Build\n";
+      throw new Error(`unexpected ${script}`);
+    })).toBe(true);
   });
 });

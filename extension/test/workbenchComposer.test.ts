@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   clickPlanBuildInWorkbench,
   submitOpenedComposerInWorkbench,
+  canFallbackToOsKeys,
   withWorkbenchThenKeys,
 } from "../src/workbenchComposer";
 import { COMPOSER_OPEN } from "../src/commandSubmit";
@@ -145,6 +146,53 @@ describe("withWorkbenchThenKeys", () => {
       async () => true,
     );
     expect(result).toEqual({ ok: true });
+  });
+
+  test("keeps WORKBENCH_UNAVAILABLE when Electron raise succeeds but OS focus is still lost", async () => {
+    let keys = 0;
+    const result = await withWorkbenchThenKeys(
+      async () => ({ ok: false, reason: "WORKBENCH_UNAVAILABLE" }),
+      async () => { keys += 1; return { ok: false, reason: "FOCUS_LOST" }; },
+      true,
+      () => canFallbackToOsKeys({
+        raise: async () => true,
+        osHasFocus: async () => false,
+      }),
+    );
+    expect(result).toEqual({ ok: false, reason: "WORKBENCH_UNAVAILABLE" });
+    expect(keys).toBe(0);
+  });
+});
+
+describe("canFallbackToOsKeys", () => {
+  test("returns false when Electron raise succeeds but the OS cannot receive keys, as under lock", async () => {
+    let raised = 0;
+    expect(await canFallbackToOsKeys({
+      raise: async () => { raised += 1; return true; },
+      osHasFocus: async () => false,
+    })).toBe(false);
+    expect(raised).toBe(1);
+  });
+
+  test("returns false when the exact window cannot be raised", async () => {
+    expect(await canFallbackToOsKeys({
+      raise: async () => false,
+      osHasFocus: async () => true,
+    })).toBe(false);
+  });
+
+  test("returns true only after raise and OS focus both succeed", async () => {
+    expect(await canFallbackToOsKeys({
+      raise: async () => true,
+      osHasFocus: async () => true,
+    })).toBe(true);
+  });
+
+  test("returns false when raise throws", async () => {
+    expect(await canFallbackToOsKeys({
+      raise: async () => { throw new Error("boom"); },
+      osHasFocus: async () => true,
+    })).toBe(false);
   });
 });
 
