@@ -21,6 +21,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +65,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenu
@@ -83,6 +90,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1158,6 +1171,33 @@ fun DispatchSheet(vm: SessionVm, workspace: WorkspaceDto, followupRunId: String?
     }
 }
 
+@Composable
+fun BackToTopButton(onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        shadowElevation = 3.dp,
+        modifier = Modifier.size(40.dp).semantics { contentDescription = "回到顶部" },
+    ) {
+        Box(
+            Modifier.fillMaxSize().border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.size(14.dp)) {
+                val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val mark = Path().apply {
+                    moveTo(size.width * 0.18f, size.height * 0.62f)
+                    lineTo(size.width * 0.5f, size.height * 0.32f)
+                    lineTo(size.width * 0.82f, size.height * 0.62f)
+                }
+                drawPath(mark, ink, style = stroke)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> Unit, onOpenFile: (String) -> Unit = {}, onOpenChat: () -> Unit = {}) {
@@ -1312,6 +1352,9 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
             }
         },
     ) { pad ->
+        val detailScroll = rememberScrollState()
+        val showBackToTop = detailScroll.viewportSize > 0 && detailScroll.value > detailScroll.viewportSize
+        Box(Modifier.padding(pad).fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
@@ -1324,9 +1367,9 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                     }
                 }
             },
-            modifier = Modifier.padding(pad).fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
         ) {
-        Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val r = run
             if (r == null) CircularProgressIndicator()
             else {
@@ -1398,6 +1441,17 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                         })
                     }
                 }
+            }
+        }
+        }
+        AnimatedVisibility(
+            visible = showBackToTop,
+            enter = fadeIn() + scaleIn(initialScale = 0.86f),
+            exit = fadeOut() + scaleOut(targetScale = 0.86f),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+        ) {
+            BackToTopButton {
+                scope.launch { detailScroll.animateScrollTo(0) }
             }
         }
         }

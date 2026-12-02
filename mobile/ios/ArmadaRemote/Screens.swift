@@ -1660,6 +1660,13 @@ func detailUserPrompt(cardPrompt: String, turns: [ChatTurnDTO]) -> String {
     return last.isEmpty ? cardPrompt : last
 }
 
+private struct DetailScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct RunDetailView: View {
     @EnvironmentObject var session: Session
     @Environment(\.hub) private var hub
@@ -1673,6 +1680,8 @@ struct RunDetailView: View {
     @State private var filePath: String?
     @State private var showChat = false
     @State private var thread: [ChatItemDTO] = []
+    @State private var showBackToTop = false
+    @State private var detailViewport: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
 
     private var slot: WorkspaceDTO? {
@@ -1685,6 +1694,7 @@ struct RunDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let run {
@@ -1795,6 +1805,51 @@ struct RunDetailView: View {
                 }
             }
             .padding()
+            .id("detail-top")
+            .background {
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: DetailScrollOffsetKey.self,
+                        value: -geo.frame(in: .named("detailScroll")).minY
+                    )
+                }
+            }
+        }
+        .coordinateSpace(name: "detailScroll")
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { detailViewport = geo.size.height }
+                    .onChange(of: geo.size.height) { _, height in detailViewport = height }
+            }
+        }
+        .onPreferenceChange(DetailScrollOffsetKey.self) { offset in
+            let next = detailViewport > 0 && offset > detailViewport
+            if next != showBackToTop { showBackToTop = next }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if showBackToTop {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo("detail-top", anchor: .top)
+                    }
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(hub.foreground)
+                        .frame(width: 40, height: 40)
+                        .background(hub.card.opacity(0.94), in: Circle())
+                        .overlay { Circle().strokeBorder(hub.border, lineWidth: 1) }
+                        .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("回到顶部")
+                .padding(.trailing, 16)
+                .padding(.bottom, 16)
+                .transition(.opacity.combined(with: .scale(scale: 0.86)))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: showBackToTop)
         }
         .safeAreaInset(edge: .bottom) {
             if let run {
