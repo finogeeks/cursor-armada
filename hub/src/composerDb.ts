@@ -41,6 +41,8 @@ export type ComposerView = {
   status: string;
   /** In-flight `chatGenerationUUID`. Empty once Cursor has cleared it. */
   generationId: string | null;
+  /** `queueItems` length. Cursor still holds the composer while this is non-zero. */
+  queueCount?: number;
   /** `latestChatGenerationUUID` after the live uuid is gone. Not a busy signal. */
   lastGenerationId?: string | null;
   /** Composer-level `errorDetails`. A bubble may carry its own `errorText`. */
@@ -253,6 +255,7 @@ export function parseComposer(cid: string, raw: unknown, bubbles: ComposerBubble
     cid,
     status: typeof o.status === "string" ? o.status : "",
     generationId: gen,
+    queueCount: Array.isArray(o.queueItems) ? o.queueItems.length : 0,
     lastGenerationId: generationField(o, "latestChatGenerationUUID"),
     errorText: composerErrorText(o.errorDetails),
     subagentIds: ids,
@@ -460,6 +463,24 @@ function childOf(cursor: ComposerCursor, cid: string): ChildCursor {
 
 function doneStatus(status: string): boolean {
   return status === "completed" || status === "success";
+}
+
+/**
+ * Cursor 自己的在途判断（SDu）：generating、chatGenerationUUID 还在、或队列没空。
+ * 崩溃重启时 Cursor 会把 generating 改写成 aborted，生成号留着由它自己清。
+ * 生成号已经换到另一轮时，这一轮不再算它握着的那轮。
+ */
+export function composerTurnInFlight(snap: { status: string; generationId: string | null; queueCount?: number }): boolean {
+  if (snap.status === "generating") return true;
+  if (snap.generationId && snap.generationId.trim()) return true;
+  return (snap.queueCount ?? 0) > 0;
+}
+
+function cursorHoldsThisTurn(snap: ComposerView, openReq: string, genChanged: boolean): boolean {
+  if (!composerTurnInFlight(snap)) return false;
+  const uuid = snap.generationId?.trim() || "";
+  if (genChanged && uuid && openReq && openReq !== uuid) return false;
+  return true;
 }
 
 function requestIdBefore(bubbles: ComposerBubble[], index: number): string | null {
@@ -695,6 +716,24 @@ export function readComposerHead(db: Kv, cid: string): { generationId: string | 
   // An empty header never changes when step text lands in bubbleId rows.
   const watch = ids.length > 0 ? ids : bubbleRowFingerprint(db, cid);
   return { generationId: gen, idleKey: composerIdleKey(status, gen, watch) };
+}
+
+/** One composer row. Follow-up wait uses this so it does not scan bubbles. */
+export function readComposerTurnInFlight(db: Kv, cid: string): boolean {
+  if (!cid) return false;
+  try {
+    const cell = db.query("SELECT value FROM cursorDiskKV WHERE key=?1").get(`composerData:${cid}`) as { value?: unknown } | null;
+    const raw = cellText(cell?.value);
+    if (!raw) return false;
+    const o = asRecord(JSON.parse(raw));
+    if (!o) return false;
+    const gen = typeof o.chatGenerationUUID === "string" ? o.chatGenerationUUID : null;
+    const status = typeof o.status === "string" ? o.status : "";
+    const queueCount = Array.isArray(o.queueItems) ? o.queueItems.length : 0;
+    return composerTurnInFlight({ status, generationId: gen, queueCount });
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -957,7 +996,13 @@ export function planComposerTick(
         // That is not this turn's reply. Cursor leaves status at aborted after
         // a normal turn, so completed/success alone does not cover it.
         if (isLast && !freshText && (doneStatus(snap.status) || snap.status === "aborted")) continue;
+        // 侧边栏在途跟 Cursor 同一条：generating、生成号还在、或队列没空。
+        // Win 扩展和 Mac hub 都走 planComposerTick。
+        if (isLast && cursorHoldsThisTurn(snap, group.gen || "", genChanged)) continue;
         next.stopped = true;
+        // 没有 requestId 的 steer 跟进，gen 为空。中台 live 仍是 armedGen。
+        // 不带 generation_id 时 decideStop 记 STOP_NO_GEN，卡片停在运行中。
+        const closeGen = gen || next.armedGen;
         emit({
           source: "db",
           hook: "stop",
@@ -965,7 +1010,7 @@ export function planComposerTick(
           payload: {
             status: hadText ? "completed" : isLast && snap.status === "error" ? "error" : "aborted",
             conversation_id: snap.cid,
-            ...(gen ? { generation_id: gen } : {}),
+            ...(closeGen ? { generation_id: closeGen } : {}),
           },
         });
       }
@@ -1088,46 +1133,55 @@ export function planComposerTick(
     if (!next.armedGen) next.armedGen = openReq || snap.lastGenerationId || null;
   }
   const uuidCleared = !snap.generationId && (next.sawGeneration || doneStatus(snap.status));
+  const heldByCursor = cursorHoldsThisTurn(snap, openReq, genChanged);
   // 普通 aborted 仍等一个采样，避免把「马上变成 completed」收成取消。
   // 已经带 errorDetails 的空回合是死的，不再空等。
   const abortHold = uuidCleared && snap.status === "aborted" && !next.abortSeen && !turnError;
   if (abortHold) next.abortSeen = true;
   if (snap.generationId) next.abortSeen = false;
-  if (uuidCleared && !abortHold && !next.stopped && !childBusy && !heldForContinuation) {
+  if (uuidCleared && !heldByCursor && !abortHold && !next.stopped && !childBusy && !heldForContinuation) {
     const owned = turnSlice(snap.bubbles, next.generationId);
     const earlierHasBody = owned.owner > 0 && snap.bubbles.slice(0, owned.owner).some(bubbleIsBody);
     const freshWork = owned.slice.some((b) => bubbleIsBody(b) && !bodyAlreadyEmitted(b, cursor));
+    const settled = settledOpenTurn(snap, next.generationId);
     // Idle composer status belongs to the turn that already has bubbles.
     // A newer user with no new body has not finished, so that status must not close it.
     // A step that already recorded turnDurationMs is this turn's reply, even if that
     // text was flushed on an earlier tick.
-    if (!freshWork && earlierHasBody && !settledOpenTurn(snap, next.generationId).ok) {
+    if (!freshWork && earlierHasBody && !settled.ok) {
       return { events, cursor: next };
     }
-    for (const b of owned.slice) flushText(b, next.generationId);
-    // Cursor leaves composer status at "aborted" after a normal Windows turn.
-    // A reply of this generation is completion. Aborted with no reply stays aborted.
-    const hadText = owned.slice.some((b) => b.type === 2 && !!b.text.trim() && !b.toolName && next.assistants.includes(b.id));
-    const stopStatus = hadText || doneStatus(snap.status) ? "completed"
-      : turnError || snap.status === "error" ? "error"
-      : snap.status === "aborted" ? "aborted"
-      : "completed";
-    if (!next.armedGen) next.armedGen = openReq || snap.lastGenerationId || null;
-    const closeGen = next.armedGen || next.generationId;
-    next.stopped = true;
-    emit({
-      source: "db",
-      hook: "stop",
-      conversationId: snap.cid,
-      payload: {
-        status: stopStatus,
-        conversation_id: snap.cid,
-        // r-ac71f2e4: a later thought can carry an older turn's requestId.
-        // The armed submit is the generation decideStop compares to live.
-        ...(closeGen ? { generation_id: closeGen } : {}),
-        ...(stopStatus === "error" ? { error: "COMPOSER_ERROR" } : {}),
-      },
-    });
+    // r-e07d45c5: the user row is stored before chatGenerationUUID. Status is still
+    // "", "none", or "completed". That is not a finished turn. A reply, an error,
+    // or a uuid this feed already saw still closes.
+    const idleBeforeStart = !freshWork && !settled.ok && !turnError
+      && !cursor.generationId && snap.status !== "aborted" && snap.status !== "error";
+    if (!idleBeforeStart) {
+      for (const b of owned.slice) flushText(b, next.generationId);
+      // Cursor leaves composer status at "aborted" after a normal Windows turn.
+      // A reply of this generation is completion. Aborted with no reply stays aborted.
+      const hadText = owned.slice.some((b) => b.type === 2 && !!b.text.trim() && !b.toolName && next.assistants.includes(b.id));
+      const stopStatus = hadText || doneStatus(snap.status) ? "completed"
+        : turnError || snap.status === "error" ? "error"
+        : snap.status === "aborted" ? "aborted"
+        : "completed";
+      if (!next.armedGen) next.armedGen = openReq || snap.lastGenerationId || null;
+      const closeGen = next.armedGen || next.generationId;
+      next.stopped = true;
+      emit({
+        source: "db",
+        hook: "stop",
+        conversationId: snap.cid,
+        payload: {
+          status: stopStatus,
+          conversation_id: snap.cid,
+          // r-ac71f2e4: a later thought can carry an older turn's requestId.
+          // The armed submit is the generation decideStop compares to live.
+          ...(closeGen ? { generation_id: closeGen } : {}),
+          ...(stopStatus === "error" ? { error: "COMPOSER_ERROR" } : {}),
+        },
+      });
+    }
   }
   if (!next.stopped && !childBusy && !heldForContinuation) {
     const gen = snap.generationId ?? next.generationId;
@@ -1147,6 +1201,8 @@ export function planComposerTick(
       const ownerGen = snap.bubbles[settled.owner]?.requestId || gen;
       const stopGen = snap.generationId ? ownerGen : (next.armedGen || ownerGen);
       for (const b of settled.slice) flushText(b, ownerGen);
+      // 正文可以先出来。Cursor 还握着这一轮时不收口，等它自己清掉生成号或队列。
+      if (heldByCursor) return { events, cursor: next };
       next.stopped = true;
       emit({
         source: "db",
