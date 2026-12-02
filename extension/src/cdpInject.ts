@@ -24,7 +24,7 @@
 import { request as httpRequest } from "http";
 import { parseAskInspect, parsePlanInspect, planInspectToAsk, type AskInspect } from "./askDetect";
 import { acquireCdpLock, CDP_LOCK_WAIT_MS } from "./cdpLock";
-import { pickCdpPage, titleMatchesWorkspace, workspaceFolderName } from "./cdpPage";
+import { pickCdpPage, titleMatchesWorkspace, workspaceFolderName, workspaceMatchName } from "./cdpPage";
 import { WS_HEARTBEAT_MS } from "./wsClient";
 
 export interface CdpSubmitResult {
@@ -45,6 +45,8 @@ export interface CdpSubmitterDeps {
   log?: (s: string) => void;
   /** vscode.env.sessionId；缺省时不扫 stamp，选窗只走标题切段。 */
   windowId?: string;
+  /** 多根工作区的窗口标题是工作区文件名，不是某一个根目录。缺省时仍用根目录最后一段。 */
+  windowTitle?: string | (() => string);
   /** Runtime.evaluate 不返回时的上限。缺省 4s。卡住的 target 不能占住 Ask 轮询。 */
   callTimeoutMs?: number;
   /** 与 executor 共用的 cdp.lock。问询拿不到就本拍 unknown，不连接 9222。 */
@@ -977,6 +979,11 @@ type PageConnectOpts = {
   listOnce?: boolean;
 };
 
+function pageTitleKey(deps: CdpSubmitterDeps, workspaceRoot: string): string {
+  const raw = typeof deps.windowTitle === "function" ? deps.windowTitle() : deps.windowTitle;
+  return workspaceMatchName(raw ?? "") || workspaceFolderName(workspaceRoot);
+}
+
 async function connectWorkspacePage(
   deps: Required<Pick<CdpSubmitterDeps, "port">> & CdpSubmitterDeps,
   workspaceRoot: string,
@@ -1072,7 +1079,8 @@ async function connectWorkspacePage(
       closeExcept(null);
       return { ok: false, reason: "WINDOW_TARGET_AMBIGUOUS" };
     }
-    const titleHits = opened.filter((o) => titleMatchesWorkspace(o.title, workspaceFolderName(workspaceRoot)));
+    const titleKey = pageTitleKey(deps, workspaceRoot);
+    const titleHits = opened.filter((o) => titleMatchesWorkspace(o.title, titleKey));
     const unstamped = titleHits.filter((o) => !o.stamp);
     if (unstamped.length === 1) {
       const chosen = unstamped[0]!;
@@ -1099,7 +1107,7 @@ async function connectWorkspacePage(
     if (opened.length === 0 && connectFail) return { ok: false, reason: connectFail };
     return { ok: false, reason: "WINDOW_TARGET_NOT_FOUND" };
   }
-  const picked = pickCdpPage(targets, workspaceRoot);
+  const picked = pickCdpPage(targets, workspaceRoot, pageTitleKey(deps, workspaceRoot));
   if (!picked.ok) return picked;
   if (pastDeadline()) return { ok: false, reason: "CDP_SCAN_BUDGET" };
   try {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { createWinKeySender, type WinKeyChild } from "../src/winComposerKeys";
+import { createWinKeySender, parseWinWindowList, type WinKeyChild } from "../src/winComposerKeys";
 
 function scriptChild(reply: (op: string) => string): WinKeyChild {
   let onData: ((chunk: Buffer) => void) | null = null;
@@ -64,6 +64,31 @@ describe("windows composer keys", () => {
     });
     await sender.paste();
     expect(ops).toEqual(["V"]);
+  });
+
+  test("a titled window is chosen from the list, not the process main window", async () => {
+    const ops: string[] = [];
+    const sender = createWinKeySender({
+      windowTitle: "chatkit-middleware",
+      spawn: () => scriptChild((op) => {
+        ops.push(op);
+        if (op === "LIST") {
+          return "OK\t7\tGrok Build Settings — finclip (Workspace)\t42\tCHANGELOG.md — chatkit-middleware (Workspace)";
+        }
+        return "OK";
+      }),
+    });
+    await sender.focusWindow();
+    expect(ops).toEqual(["LIST", "F\t42"]);
+    expect(parseWinWindowList("OK\t7\tfinclip (Workspace)")).toEqual([{ pid: "7", title: "finclip (Workspace)" }]);
+  });
+
+  test("two titles for the same workspace do not guess a window", async () => {
+    const sender = createWinKeySender({
+      windowTitle: "chatkit-middleware",
+      spawn: () => scriptChild(() => "OK\t7\ta — chatkit-middleware (Workspace)\t8\tb — chatkit-middleware (Workspace)"),
+    });
+    await expect(sender.focusWindow()).rejects.toThrow("FOCUS_LOST");
   });
 
   test("a focus miss stays FOCUS_LOST", async () => {

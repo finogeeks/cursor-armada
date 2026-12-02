@@ -1,3 +1,4 @@
+import { pickCursorWindow, type CursorListedWindow } from "./macComposerKeys";
 import {
   createWinResident, retireWinResident, sharedWinResident, WIN_CLIP_TIMEOUT_MS, WIN_KEY_TIMEOUT_MS,
   type WinResident, type WinResidentChild, type WinResidentDeps,
@@ -11,7 +12,23 @@ export type WinKeyChild = WinResidentChild;
 
 export type WinKeyDeps = WinResidentDeps & {
   timeoutMs?: number;
+  /** 工作区标题键。多扇窗共用一个进程时，不能再只抬 MainWindowHandle。 */
+  windowTitle?: string;
 };
+
+/** `OK` 后面是成对的 `hwnd<TAB>标题`。标题里的制表符已由 helper 换成空格。 */
+export function parseWinWindowList(line: string): CursorListedWindow[] {
+  if (!line.startsWith("OK")) return [];
+  const parts = line.split("\t");
+  const out: CursorListedWindow[] = [];
+  for (let i = 1; i + 1 < parts.length; i += 2) {
+    const pid = parts[i]?.trim() ?? "";
+    const title = parts[i + 1]?.trim() ?? "";
+    if (!/^\d+$/.test(pid) || !title) continue;
+    out.push({ pid, title });
+  }
+  return out;
+}
 
 export type AskKey = "ENTER" | "ESC" | "TAB" | "STAB" | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z";
 
@@ -32,6 +49,7 @@ export type WinKeySender = {
 
 export function createWinKeySender(over: Partial<WinKeyDeps> = {}): WinKeySender {
   const opTimeout = over.timeoutMs ?? WIN_KEY_TIMEOUT_MS;
+  const windowTitle = over.windowTitle?.trim() || "";
   const owned = over.spawn
     ? createWinResident({
         pid: over.pid,
@@ -44,13 +62,24 @@ export function createWinKeySender(over: Partial<WinKeyDeps> = {}): WinKeySender
   const send = (line: string | null, timeout = opTimeout, timeoutError = "KEY_SEND_FAILED") =>
     resident().request(line, timeout, timeoutError);
 
+  async function focusWindow(): Promise<void> {
+    if (!windowTitle) {
+      await send("F");
+      return;
+    }
+    const listed = await resident().request("LIST", opTimeout, "FOCUS_LOST");
+    const picked = pickCursorWindow(parseWinWindowList(listed), windowTitle);
+    if (!picked) throw new Error("FOCUS_LOST");
+    await send(`F\t${picked.pid}`);
+  }
+
   return {
-    focusWindow: () => send("F"),
+    focusWindow,
     warm: () => send(null),
     clearDraft: async () => {
-      await send("F");
+      await focusWindow();
       await send("SA");
-      await send("F");
+      await focusWindow();
       await send("DEL");
     },
     paste: () => send("V"),

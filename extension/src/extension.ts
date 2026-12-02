@@ -20,22 +20,16 @@ import { createMacKeySender, macOpenCursorWorkspaceArgs, type MacKeyDeps } from 
 import { followupWindowTitle } from "./cdpPage";
 import { focusWorkbenchWindow } from "./workbenchEval";
 import { createOsClipboardWriter } from "./osClipboard";
-import { createWinKeySender, type WinKeySender } from "./winComposerKeys";
-
-let sharedWinKeys: WinKeySender | null = null;
+import { createWinKeySender } from "./winComposerKeys";
+import { retireWinResident } from "./winResident";
 
 function createDesktopKeySender(over: Partial<MacKeyDeps> = {}) {
-  if (process.platform === "win32") {
-    if (!sharedWinKeys) sharedWinKeys = createWinKeySender();
-    return sharedWinKeys;
-  }
+  if (process.platform === "win32") return createWinKeySender({ windowTitle: over.windowTitle });
   return createMacKeySender(over);
 }
 
 function retireWinKeys() {
-  const cur = sharedWinKeys;
-  sharedWinKeys = null;
-  void cur?.close();
+  retireWinResident();
 }
 
 const desktopKeys = process.platform === "win32" || process.platform === "darwin";
@@ -129,7 +123,17 @@ export function activate(context: vscode.ExtensionContext): void {
   const askPlanTextByRun = new Map<string, string>();
 
   const cdpLockPath = join(armadaDir, "cdp.lock");
-  const cdpDeps = { port: config.cdpPort, log, windowId, cdpLockPath };
+  const cdpDeps = {
+    port: config.cdpPort,
+    log,
+    windowId,
+    cdpLockPath,
+    windowTitle: () => followupWindowTitle({
+      openFolders: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+      workspaceName: vscode.workspace.name,
+      workspaceFile: vscode.workspace.workspaceFile?.fsPath,
+    }),
+  };
   const cdpSubmit = config.autoSubmit ? createCdpSubmitter(cdpDeps) : null;
   const imagePaster = createImagePaster(cdpDeps);
   const filePaster = createFileMentionPaster(cdpDeps);
@@ -411,6 +415,7 @@ export function activate(context: vscode.ExtensionContext): void {
             workspaceRoot: opts?.workspaceRoot,
             openFolders: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
             workspaceName: vscode.workspace.name,
+            workspaceFile: vscode.workspace.workspaceFile?.fsPath,
           });
           const keys = createDesktopKeySender({
             raise: async () => {
@@ -474,7 +479,29 @@ export function activate(context: vscode.ExtensionContext): void {
       : undefined,
     commandAnswerAsk: desktopKeys
       ? async (args) => {
-          const keys = createDesktopKeySender();
+          const windowTitle = followupWindowTitle({
+            openFolders: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+            workspaceName: vscode.workspace.name,
+            workspaceFile: vscode.workspace.workspaceFile?.fsPath,
+          });
+          const keys = createDesktopKeySender({
+            raise: async () => focusWorkbenchWindow(windowId, windowTitle),
+            windowTitle,
+            log,
+            openWorkspace: async () => {
+              const target = vscode.workspace.workspaceFile?.fsPath
+                || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
+                || "";
+              if (!target) return false;
+              try {
+                execFileSync("open", macOpenCursorWorkspaceArgs(target), { encoding: "utf8", timeout: 8_000 });
+                return true;
+              } catch (e) {
+                log(`ask raise open workspace failed: ${e instanceof Error ? e.message : String(e)}`);
+                return false;
+              }
+            },
+          });
           try {
             return await submitAskByKeys({
               executeCommand: (command, ...cmdArgs) => Promise.resolve(vscode.commands.executeCommand(command, ...cmdArgs)),

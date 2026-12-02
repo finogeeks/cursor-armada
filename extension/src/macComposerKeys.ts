@@ -74,22 +74,67 @@ export function parseCursorProcessName(raw: string): string | null {
   return name || null;
 }
 
-/** 列出目标进程每一扇窗的标题，一行一个，避免逗号切段。 */
-export function macListCursorWindowNamesScript(processName: string = "Cursor"): string {
-  const proc = appleScriptString(processName.trim() || "Cursor");
+/**
+ * 列出这个 bundle id 下每一个进程的窗口。
+ * 不能 `tell process "Cursor"`：同名进程里排在前面的那个可能没有窗，20:45 因此得到 windows=(none)。
+ * 一行是 `pid<TAB>标题`。该进程没有可读标题时标题为空，方便和「没问到进程」区分。
+ */
+export function macListCursorWindowsScript(bundleId: string = CURSOR_BUNDLE_ID): string {
+  const id = appleScriptString(bundleId);
   return [
-    `tell application "System Events" to tell process "${proc}"`,
+    'tell application "System Events"',
+    `  set procs to every process whose bundle identifier is "${id}"`,
     '  set out to ""',
-    "  repeat with w in windows",
-    "    set out to out & name of w & character id 10",
+    "  repeat with p in procs",
+    "    set pidText to (unix id of p) as text",
+    "    set wins to windows of p",
+    "    if (count of wins) is 0 then",
+    "      set out to out & pidText & tab & character id 10",
+    "    else",
+    "      repeat with w in wins",
+    '        set titleText to ""',
+    "        try",
+    "          set titleText to name of w as text",
+    "        end try",
+    "        set out to out & pidText & tab & titleText & character id 10",
+    "      end repeat",
+    "    end if",
     "  end repeat",
     "  return out",
     "end tell",
   ].join("\n");
 }
 
+export type CursorListedWindow = { pid: string; title: string };
+
+/** osascript 可能把换行写成 LF 或 CR。空标题保留，表示这个 pid 被看见了但没有窗名。 */
+export function parseCursorWindowList(raw: string): CursorListedWindow[] {
+  const out: CursorListedWindow[] = [];
+  for (const line of raw.split(/\r\n|\n|\r/)) {
+    if (!line.trim()) continue;
+    const tab = line.indexOf("\t");
+    if (tab <= 0) continue;
+    const pid = line.slice(0, tab).trim();
+    const title = line.slice(tab + 1).trim();
+    if (!/^\d+$/.test(pid)) continue;
+    out.push({ pid, title });
+  }
+  return out;
+}
+
+export function cursorWindowInventory(hits: CursorListedWindow[]): string {
+  if (hits.length === 0) return "(none)";
+  const byPid = new Map<string, string[]>();
+  for (const hit of hits) {
+    const titles = byPid.get(hit.pid) ?? [];
+    if (hit.title) titles.push(hit.title);
+    byPid.set(hit.pid, titles);
+  }
+  return [...byPid.entries()].map(([pid, titles]) => `${pid}:${titles.join(" | ") || "0"}`).join(", ");
+}
+
 export function parseCursorWindowNames(raw: string): string[] {
-  return raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return raw.split(/\r\n|\n|\r/).map((line) => line.trim()).filter(Boolean);
 }
 
 /** 按官方标题切段精确选窗。0 或 2 扇都不行，避免 contains 误伤。 */
@@ -98,53 +143,74 @@ export function pickCursorWindowName(names: string[], folder: string): string | 
   return hits.length === 1 ? hits[0] ?? null : null;
 }
 
-/**
- * 按完整窗口标题把那一扇窗提到前台。
- * 选不中就报错，调用方不得把它当成已经聚焦。
- * 先 AXRaise，再把这扇窗设成 focused。只 set frontmost 会把用户刚才点着的那扇窗留在键盘焦点上。
- * 进程名必须是 System Events 里的名字（可能是本地化的 “Grok Build”），不能写死 “Cursor”。
- */
-export function macRaiseWindowScript(windowName: string, processName: string = "Cursor"): string {
-  const exact = appleScriptString(windowName);
-  const proc = appleScriptString(processName.trim() || "Cursor");
-  if (!exact) return ACTIVATE;
-  return [
-    `tell application "System Events" to tell process "${proc}"`,
-    "  set ok to false",
-    "  repeat with w in windows",
-    `    if name of w is "${exact}" then`,
-    '      perform action "AXRaise" of w',
-    "      try",
-    '        set value of attribute "AXMain" of w to true',
-    "      end try",
-    "      set frontmost to true",
-    "      try",
-    "        set focused of w to true",
-    "      end try",
-    "      set ok to true",
-    "      exit repeat",
-    "    end if",
-    "  end repeat",
-    '  if not ok then error "WINDOW_TARGET_NOT_FOUND"',
-    "end tell",
-  ].join("\n");
+/** 只接受恰好一扇标题命中的窗，并记下它所在进程。同名两扇或跨进程各一扇都失败。 */
+export function pickCursorWindow(hits: CursorListedWindow[], folder: string): CursorListedWindow | null {
+  const matches = hits.filter((hit) => hit.title && titleMatchesWorkspace(hit.title, folder));
+  return matches.length === 1 ? matches[0] ?? null : null;
 }
 
-/** 读前台应用名和目标进程的键盘焦点窗口标题，两行。 */
-export function macFocusedWindowScript(processName: string = "Cursor"): string {
-  const proc = appleScriptString(processName.trim() || "Cursor");
+/**
+ * 按 unix id 把那一扇窗提到前台。
+ * 不写进程名：同名的无窗进程会让 `tell process "Cursor"` 看错对象。
+ * 选不中就报错，调用方不得把它当成已经聚焦。
+ */
+export function macRaiseWindowByPidScript(windowName: string, pid: string): string {
+  const exact = appleScriptString(windowName);
+  if (!exact || !/^\d+$/.test(pid)) return "";
   return [
     'tell application "System Events"',
-    "  set fp to name of first application process whose frontmost is true",
-    `  tell process "${proc}" to set fw to name of (value of attribute "AXFocusedWindow")`,
-    "  return fp & character id 10 & fw",
+    `  tell (first process whose unix id is ${pid})`,
+    "    set ok to false",
+    "    repeat with w in windows",
+    `      if name of w is "${exact}" then`,
+    "        try",
+    "          set miniaturized of w to false",
+    "        end try",
+    '        perform action "AXRaise" of w',
+    "        try",
+    '          set value of attribute "AXMain" of w to true',
+    "        end try",
+    "        set frontmost to true",
+    "        try",
+    "          set focused of w to true",
+    "        end try",
+    "        set ok to true",
+    "        exit repeat",
+    "      end if",
+    "    end repeat",
+    '    if not ok then error "WINDOW_TARGET_NOT_FOUND"',
+    "  end tell",
     "end tell",
   ].join("\n");
 }
 
-export function parseFocusedWindow(raw: string): { front: string; window: string } | null {
-  const [front = "", window = ""] = raw.split(/\r?\n/).map((line) => line.trim());
-  return front && window ? { front, window } : null;
+/** 读前台应用自己的键盘焦点窗，不按进程名再找一次。无窗进程会让按名字读焦点得到 (none)。 */
+export function macFrontFocusedWindowScript(): string {
+  return [
+    'tell application "System Events"',
+    "  set fp to first application process whose frontmost is true",
+    "  set fpName to name of fp",
+    '  set fw to ""',
+    '  set bid to ""',
+    "  try",
+    '    set fw to name of (value of attribute "AXFocusedWindow" of fp) as text',
+    "  end try",
+    "  if fw is \"\" then",
+    "    try",
+    "      set fw to name of front window of fp as text",
+    "    end try",
+    "  end if",
+    "  try",
+    "    set bid to bundle identifier of fp as text",
+    "  end try",
+    "  return fpName & character id 10 & fw & character id 10 & bid",
+    "end tell",
+  ].join("\n");
+}
+
+export function parseFocusedWindow(raw: string): { front: string; window: string; bundleId: string } | null {
+  const [front = "", window = "", bundleId = ""] = raw.split(/\r\n|\n|\r/).map((line) => line.trim());
+  return front && window ? { front, window, bundleId } : null;
 }
 
 /** `open -b <Cursor bundle> <workspace>` 会复用已打开的那一扇窗并提到前台。 */
@@ -176,8 +242,7 @@ export function readFrontmostName(exec: (args: string[]) => string): string | nu
  * Mac 上的系统按键。先把目标 Cursor 窗口拉到前台，再发真实按键。
  * 续聊是 Command-V 和回车。问询是字母、Tab、Esc、回车。不打开 9222。
  * 多窗口时不能只看前台进程是不是 Cursor，否则按键会打进另一扇窗。
- * 指定了工作区时，选不中那一扇窗就失败，不要 activate 整个应用或在标题 contains 失败后继续发键。
- * System Events 进程名以 bundle id 为准；写死 process "Cursor" 会在显示名为 “Grok Build” 时立刻 FOCUS_LOST。
+ * 指定了工作区时，用工作区文件复用那一扇窗。焦点核对不上就失败，不要 activate 整个应用，也不要按标题去搜窗。
  * 未指定工作区时，前台列表为空（AppleScript -1719）且刚刚 activate 过，才继续发键。
  */
 export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender {
@@ -214,18 +279,21 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
   }
 
   let lastFocus = "";
-  /** 前台是 Cursor，且键盘焦点窗口的标题属于目标工作区。AXRaise 成功不代表焦点到了这一扇窗。 */
+
+  /** 前台进程名是 Cursor，且键盘焦点窗口的标题属于目标工作区。AXRaise 成功不代表焦点到了这一扇窗。 */
   async function targetFocused(folder: string): Promise<boolean> {
-    const processName = await processNameOnce();
-    if (!processName) return false;
     let focus: { front: string; window: string } | null = null;
     try {
-      focus = parseFocusedWindow(exec(["-e", macFocusedWindowScript(processName)]));
+      focus = parseFocusedWindow(exec(["-e", macFrontFocusedWindowScript()]));
     } catch {
       focus = null;
     }
     lastFocus = focus ? `${focus.front} / ${focus.window}` : "(none)";
-    return !!focus && focus.front === processName && titleMatchesWorkspace(focus.window, folder);
+    if (!focus || !titleMatchesWorkspace(focus.window, folder)) return false;
+    // 有 bundle id 就认这个，不再拿「第一个同名进程」的名字来否决已经对上的窗。
+    if (focus.bundleId) return focus.bundleId === CURSOR_BUNDLE_ID;
+    const processName = await processNameOnce();
+    return !!processName && focus.front === processName;
   }
 
   async function waitFocused(folder: string): Promise<boolean> {
@@ -236,33 +304,10 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
     }
   }
 
-  async function raiseByFolder(folder: string): Promise<boolean> {
-    const processName = await processNameOnce();
-    if (!processName) return false;
-    let names: string[] = [];
-    try {
-      names = parseCursorWindowNames(exec(["-e", macListCursorWindowNamesScript(processName)]));
-    } catch (e) {
-      log(`followup raise list windows failed process=${processName} err=${e instanceof Error ? e.message : String(e)}`);
-      return false;
-    }
-    const name = pickCursorWindowName(names, folder);
-    if (!name) {
-      log(`followup raise no unique title process=${processName} folder=${folder} windows=${names.join(" | ") || "(none)"}`);
-      return false;
-    }
-    try {
-      exec(["-e", macRaiseWindowScript(name, processName)]);
-      return true;
-    } catch (e) {
-      log(`followup raise AXRaise failed process=${processName} window=${name} err=${e instanceof Error ? e.message : String(e)}`);
-      return false;
-    }
-  }
-
   /**
-   * Cursor 不在前台时，AXRaise 之后激活应用，macOS 会把焦点还给上一扇焦点窗（2026-12-02 10:51 按键打进 Aris）。
-   * `open -b` 打开工作区才能切到那一扇窗。每一步之后都要读到焦点窗属于目标工作区才发键。
+   * 生产包没有调试口，扩展宿主也没有窗口句柄。
+   * 用本窗的工作区文件让 Cursor 复用那一扇窗，然后核对焦点。对不上就失败。
+   * 不再按窗口标题去搜、去抬。
    */
   async function focusTarget(folder: string): Promise<boolean> {
     if (await targetFocused(folder)) return true;
@@ -270,12 +315,6 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
       let raised = false;
       try { raised = await raise(); } catch { raised = false; }
       if (raised && await waitFocused(folder)) return true;
-    }
-    // 用户焦点可以停在另一扇 Cursor 窗。先按标题把目标窗设成键盘焦点，再考虑 open -b。
-    // open -b 在应用已经在前台时经常把键窗还回去，不能先用它空等。
-    if (await raiseByFolder(folder) && await waitFocused(folder)) {
-      log(`followup raise appleScript focused folder=${folder} window=${lastFocus}`);
-      return true;
     }
     if (await tryOpenWorkspace() && await waitFocused(folder)) {
       log(`followup raise open workspace focused folder=${folder} window=${lastFocus}`);
