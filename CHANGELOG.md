@@ -1,3 +1,13 @@
+## 2026-12-02 — 扩展 0.4.89 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
+
+### 修复
+
+- 多根工作区续聊按工作区文件名对窗口标题。`findesk-unicom` 这种根目录不再因为标题是 `chatkit-middleware` 而报 `FOCUS_LOST`。
+
+### 操作员注意
+
+扩展装 **0.4.89**。中台须是含 `REQUIRED_EXTENSION_VERSION=0.4.89` 的包装 hub，覆盖后空闲 Reload。桌面仍是 **0.1.0**。iOS 仍是 TestFlight **56**。Android 仍是 **0.1.27**（versionCode 28）。中转不用升。
+
 ## 2026-12-02 — Android 0.1.27 · 扩展 0.4.88 · iOS TF 56 · 桌面 0.1.0
 
 ### 修复
@@ -117,6 +127,16 @@ Armada 按 **面** 发版：扩展、桌面、iOS、Android 可以不同号。RE
 ## Unreleased
 
 ---
+
+## 2026-12-02 — 扩展 0.4.89 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
+
+### 修复
+
+- 多根工作区续聊按工作区文件名对窗口标题。`findesk-unicom` 这种根目录不再因为标题是 `chatkit-middleware` 而报 `FOCUS_LOST`。
+
+### 操作员注意
+
+扩展装 **0.4.89**。中台须是含 `REQUIRED_EXTENSION_VERSION=0.4.89` 的包装 hub，覆盖后空闲 Reload。桌面仍是 **0.1.0**。iOS 仍是 TestFlight **56**。Android 仍是 **0.1.27**（versionCode 28）。中转不用升。
 
 ## 2026-12-02 — Android 0.1.27 · 扩展 0.4.88 · iOS TF 56 · 桌面 0.1.0
 

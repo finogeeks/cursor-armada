@@ -5,6 +5,8 @@
  * Mac ` — ` 与 Windows ` - ` 同一套函数；产品名右侧装饰（Untracked / Modified / 1 problem）丢弃。
  */
 
+import { workspacePathIn } from "./workspacePath";
+
 export type CdpTarget = {
   type?: string;
   title?: unknown;
@@ -34,6 +36,23 @@ function findProductRange(parts: string[]): { start: number; end: number } | nul
 
 export function workspaceFolderName(workspaceRoot: string): string {
   return workspaceRoot.split(/[\\/]/).filter(Boolean).pop() ?? workspaceRoot;
+}
+
+/**
+ * 续聊用来对窗口标题的名字。
+ * 多根工作区的窗口标题是 .code-workspace 文件名，不是里面某一个根目录。
+ * 本窗口已经打开该根目录时用工作区名；否则仍用根目录最后一段，对不上就失败。
+ */
+export function followupWindowTitle(opts: {
+  workspaceRoot?: string;
+  openFolders: readonly string[];
+  workspaceName?: string;
+}): string {
+  const root = opts.workspaceRoot?.trim() ?? "";
+  const folder = root ? workspaceFolderName(root) : "";
+  const name = opts.workspaceName?.trim() ?? "";
+  if (root && name && workspacePathIn(root, [...opts.openFolders])) return name;
+  return folder || name;
 }
 
 /** 文件夹名，以及同名的 `.code-workspace` / `… (Workspace)` 标题段。 */

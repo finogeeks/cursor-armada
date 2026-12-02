@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { pickCdpPage, titleMatchesWorkspace } from "../src/cdpPage";
+import { followupWindowTitle, pickCdpPage, titleMatchesWorkspace } from "../src/cdpPage";
 
 describe("titleMatchesWorkspace", () => {
   test("matches Cursor em-dash title and exact folder title", () => {
@@ -150,5 +150,48 @@ describe("pickCdpPage", () => {
       "C:\\Users\\PC\\Desktop\\work",
     );
     expect(hit).toEqual({ ok: false, reason: "WINDOW_TARGET_AMBIGUOUS" });
+  });
+});
+
+describe("followupWindowTitle", () => {
+  const multiRoot = [
+    "/Users/wubingjie/Documents/Code/chatkit-middleware",
+    "/Users/wubingjie/Documents/Code/findesk-unicom",
+  ];
+  const title = "Git Graph — chatkit-middleware (Workspace)";
+
+  test("uses the workspace file name when this window owns the folder", () => {
+    const key = followupWindowTitle({
+      workspaceRoot: "/Users/wubingjie/Documents/Code/findesk-unicom",
+      openFolders: multiRoot,
+      workspaceName: "chatkit-middleware",
+    });
+    expect(key).toBe("chatkit-middleware");
+    expect(titleMatchesWorkspace(title, key)).toBe(true);
+  });
+
+  test("keeps the folder name when this window does not own the root", () => {
+    const key = followupWindowTitle({
+      workspaceRoot: "/Users/wubingjie/Documents/Code/findesk-unicom",
+      openFolders: ["/Users/wubingjie/Documents/Code/finclip"],
+      workspaceName: "finclip",
+    });
+    expect(key).toBe("findesk-unicom");
+    expect(titleMatchesWorkspace(title, key)).toBe(false);
+  });
+
+  test("a single-folder window still matches its folder name", () => {
+    expect(followupWindowTitle({
+      workspaceRoot: "/Users/wubingjie/Documents/Code/findesk-unicom",
+      openFolders: ["/Users/wubingjie/Documents/Code/findesk-unicom"],
+      workspaceName: "findesk-unicom",
+    })).toBe("findesk-unicom");
+  });
+
+  test("without a root, uses the workspace name", () => {
+    expect(followupWindowTitle({
+      openFolders: multiRoot,
+      workspaceName: "chatkit-middleware",
+    })).toBe("chatkit-middleware");
   });
 });

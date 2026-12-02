@@ -17,6 +17,7 @@ import { submitFollowupByKeys } from "./commandFollowup";
 import { beginComposerCreateNew } from "./commandSubmit";
 import { readCursorModelCatalog } from "./cursorModels";
 import { createMacKeySender, macOpenCursorWorkspaceArgs, type MacKeyDeps } from "./macComposerKeys";
+import { followupWindowTitle } from "./cdpPage";
 import { focusWorkbenchWindow } from "./workbenchEval";
 import { createOsClipboardWriter } from "./osClipboard";
 import { createWinKeySender, type WinKeySender } from "./winComposerKeys";
@@ -406,9 +407,11 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     commandFollowup: desktopKeys
       ? async (conversationId, prompt, opts) => {
-          const windowTitle = opts?.workspaceRoot
-            ? opts.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
-            : (vscode.workspace.name ?? "");
+          const windowTitle = followupWindowTitle({
+            workspaceRoot: opts?.workspaceRoot,
+            openFolders: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+            workspaceName: vscode.workspace.name,
+          });
           const keys = createDesktopKeySender({
             raise: async () => {
               const ok = await focusWorkbenchWindow(windowId, windowTitle);
