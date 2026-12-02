@@ -2,7 +2,7 @@
   "name": "armada-agent",
   "displayName": "Armada Agent",
   "publisher": "armada",
-  "version": "0.4.96",
+  "version": "0.4.97",
   "private": true,
   "engines": {
     "vscode": "^1.96.0"

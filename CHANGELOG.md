@@ -1,3 +1,13 @@
+## 2026-12-02 — 扩展 0.4.97 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
+
+### 修复
+
+- 锁屏/关屏下，给本窗工作台盖章不再依赖短命 webview 的 HTML 是否画出来。改为用只属于本扩展宿主窗的 panel 的唯一 Electron 标题定位本窗 BrowserWindow，再只给这一扇窗的工作台页盖章。已绑定对话仍走本窗 `openComposer` 续聊，不会改成新建。认窗和选页的每一步都会记日志。系统按键仍只在目标窗真正拥有键盘焦点时才作为后备，锁屏失败保留 `WORKBENCH_UNAVAILABLE`，不再改写成 `FOCUS_LOST`。
+
+### 操作员注意
+
+扩展装 **0.4.97**。中台须是含 `REQUIRED_EXTENSION_VERSION=0.4.97` 的包装 hub，覆盖后 Reload。桌面仍是 **0.1.0**。iOS 仍是 TestFlight **56**。Android 仍是 **0.1.27**（versionCode 28）。中转不用升。锁屏贴图、锁屏下新开窗并可见，仍受操作系统限制。
+
 ## 2026-12-02 — 扩展 0.4.96 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
 
 ### 修复
