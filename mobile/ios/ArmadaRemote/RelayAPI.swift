@@ -705,6 +705,53 @@ enum RelayAPIError: LocalizedError {
         }
     }
 
+    static let transportNotice = "连不上中转。页面上的内容可能不是最新的，下拉可以再试。"
+
+    /// 已知错误码用操作员文案。连接失败不把主机、IP 和端口露出来。
+    static func presentFailure(_ raw: String?) -> String? {
+        let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if text.isEmpty { return nil }
+        let known = operatorMessage(text)
+        if known != text { return known }
+        if isRawTransport(text) { return transportNotice }
+        return text
+    }
+
+    static func presentFailure(_ error: URLError) -> String? {
+        if error.code == .cancelled { return nil }
+        switch error.code {
+        case .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+             .timedOut, .networkConnectionLost, .secureConnectionFailed, .cannotLoadFromNetwork,
+             .internationalRoamingOff, .dataNotAllowed:
+            return transportNotice
+        default:
+            return presentFailure(error.localizedDescription)
+        }
+    }
+
+    static func isRawTransport(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.hasPrefix("failed to connect")
+            || t.hasPrefix("unable to resolve host")
+            || t.contains("connection refused")
+            || t.contains("connection reset")
+            || t.contains("connection timed out")
+            || t.contains("connect timed out")
+            || t.contains("network is unreachable")
+            || t.contains("software caused connection abort")
+            || t.contains("unexpected end of stream")
+            || t.contains("ssl handshake")
+            || t.contains("certificate")
+            || t == "timeout"
+            || t == "bad url"
+            || t == "bad prompt"
+            || t.hasPrefix("the internet connection appears to be offline")
+            || t.hasPrefix("could not connect to the server")
+            || t.hasPrefix("a server with the specified hostname could not be found")
+            || t.hasPrefix("the request timed out")
+            || t.hasPrefix("the network connection was lost")
+    }
+
     static func operatorMessage(_ code: String) -> String {
         switch code {
         case "CONVERSATION_BUSY": return "该对话仍在排队或绑定，结束后才能续聊"

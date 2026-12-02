@@ -1,5 +1,40 @@
 package app.armada.remote
 
+const val TRANSPORT_NOTICE = "连不上中转。页面上的内容可能不是最新的，下拉可以再试。"
+
+/** 已知错误码用操作员文案。连接失败不把主机、IP 和端口露出来。 */
+fun presentFailure(raw: String?): String? {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    val known = operatorMessage(text)
+    if (known != text) return known
+    if (isRawTransport(text)) return TRANSPORT_NOTICE
+    return text
+}
+
+fun isRawTransport(text: String): Boolean {
+    val t = text.lowercase()
+    return t.startsWith("failed to connect")
+        || t.startsWith("unable to resolve host")
+        || t.contains("connection refused")
+        || t.contains("connection reset")
+        || t.contains("connection timed out")
+        || t.contains("connect timed out")
+        || t.contains("network is unreachable")
+        || t.contains("software caused connection abort")
+        || t.contains("unexpected end of stream")
+        || t.contains("ssl handshake")
+        || t.contains("certificate")
+        || t == "timeout"
+        || t == "bad url"
+        || t == "bad prompt"
+        || t.startsWith("the internet connection appears to be offline")
+        || t.startsWith("could not connect to the server")
+        || t.startsWith("a server with the specified hostname could not be found")
+        || t.startsWith("the request timed out")
+        || t.startsWith("the network connection was lost")
+}
+
 fun operatorMessage(code: String): String = when (code) {
     "CONVERSATION_BUSY" -> "该对话仍在排队或绑定，结束后才能续聊"
     "NO_CONVERSATION" -> "还没有绑上 Cursor 对话，不能续聊"

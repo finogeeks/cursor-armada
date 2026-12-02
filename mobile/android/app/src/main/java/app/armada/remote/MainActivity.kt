@@ -1172,6 +1172,29 @@ fun DispatchSheet(vm: SessionVm, workspace: WorkspaceDto, followupRunId: String?
 }
 
 @Composable
+fun DetailNotice(text: String) {
+    val ink = StatusRed
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ink.copy(alpha = 0.10f))
+            .border(1.dp, ink.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier.padding(top = 1.dp).size(16.dp).clip(CircleShape).background(ink),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("!", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 11.sp)
+        }
+        Text(text, color = ink, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
 fun BackToTopButton(onClick: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     Surface(
@@ -1371,9 +1394,9 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
         ) {
         Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val r = run
-            if (r == null) CircularProgressIndicator()
-            else {
-                err?.let { Text(it, color = StatusRed) }
+            if (r == null) {
+                err?.let { DetailNotice(it) } ?: CircularProgressIndicator()
+            } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         taskStatusLine(r),
@@ -1398,8 +1421,9 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                r.displayError?.let { Text(operatorMessage(it), color = StatusRed) }
-                if (slot?.canDispatch == false && r.displayError != "CDP_NOT_READY") Text(operatorMessage("CDP_NOT_READY"), color = StatusRed)
+                err?.let { DetailNotice(it) }
+                r.displayError?.let { DetailNotice(operatorMessage(it)) }
+                if (slot?.canDispatch == false && r.displayError != "CDP_NOT_READY") DetailNotice(operatorMessage("CDP_NOT_READY"))
                 if (thread.isNotEmpty()) {
                     DetailThread(thread)
                 } else {
@@ -2108,7 +2132,7 @@ fun SnippetEditSheet(
 
 private fun Exception.uiMessage(): String? {
     if (this is kotlinx.coroutines.CancellationException) throw this
-    return message
+    return presentFailure(message)
 }
 
 fun taskStatusLine(run: RunDto): String = when {

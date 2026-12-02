@@ -120,14 +120,16 @@ func isCancelledRequest(_ error: Error) -> Bool {
 
 func shownFailure(_ error: Error) -> String? {
     if isCancelledRequest(error) { return nil }
-    return error.localizedDescription
+    if let url = error as? URLError { return RelayAPIError.presentFailure(url) }
+    if let relay = error as? RelayAPIError { return RelayAPIError.presentFailure(relay.errorDescription) }
+    return RelayAPIError.presentFailure(error.localizedDescription)
 }
 
 func hideError(_ error: Error) -> String {
     if let e = error as? RelayAPIError, case .http(_, let code) = e, code == "INVALID_STATE" {
         return "运行中不能隐藏"
     }
-    return error.localizedDescription
+    return RelayAPIError.presentFailure(error.localizedDescription) ?? "这次没有完成。下拉可以再试。"
 }
 
 /// CDP Ask 的 label 是 A/B/C；正文在 text。去掉「A：」前缀，避免「A A：…」。
@@ -1667,6 +1669,33 @@ private struct DetailScrollOffsetKey: PreferenceKey {
     }
 }
 
+struct DetailNotice: View {
+    @Environment(\.hub) private var hub
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(hub.destructive)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(hub.destructive)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(hub.destructive.opacity(0.10), in: RoundedRectangle(cornerRadius: Hub.radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Hub.radius, style: .continuous)
+                .strokeBorder(hub.destructive.opacity(0.28), lineWidth: 1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct RunDetailView: View {
     @EnvironmentObject var session: Session
     @Environment(\.hub) private var hub
@@ -1698,7 +1727,6 @@ struct RunDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let run {
-                    if let err { Text(err).foregroundStyle(hub.destructive) }
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(taskStatusLine(run))
                             .font(.system(size: 12, weight: .medium))
@@ -1724,9 +1752,10 @@ struct RunDetailView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(hub.mutedForeground)
                         .lineLimit(1)
-                    if let e = run.displayError { Text(RelayAPIError.operatorMessage(e)).foregroundStyle(hub.destructive) }
+                    if let err { DetailNotice(text: err) }
+                    if let e = run.displayError { DetailNotice(text: RelayAPIError.operatorMessage(e)) }
                     if slot?.canDispatch == false, run.displayError != "CDP_NOT_READY" {
-                        Text(RelayAPIError.operatorMessage("CDP_NOT_READY")).foregroundStyle(hub.destructive)
+                        DetailNotice(text: RelayAPIError.operatorMessage("CDP_NOT_READY"))
                     }
                     if thread.isEmpty {
                         if !run.latestPromptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1799,7 +1828,7 @@ struct RunDetailView: View {
                         }
                     }
                 } else if let err {
-                    Text(err).foregroundStyle(hub.destructive)
+                    DetailNotice(text: err)
                 } else {
                     ProgressView()
                 }
