@@ -1,3 +1,13 @@
+## 2026-12-03 — 扩展 0.4.98 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
+
+### 修复
+
+- 锁屏下绑定续聊仍要在本窗工作台页写入。Cursor 3.32.25 / vscode 1.147.0 没有公开的绑定对话 autoSubmit 命令，`composer.desktopBridge.sendMessage` 受特性开关限制，所以续聊不会改成 `composer.createNew`。认窗不再只依赖 `webContents.getAllWebContents()`：这份表为空时，改为从 `BrowserWindow.getAllWindows()` 以及窗上的 BrowserView / contentView / 子窗收集工作台页，再按唯一标题认本窗。认窗日志增加 `windows=`，与 `all=` 对照。系统按键仍只在目标窗真正拥有键盘焦点时才作为后备，锁屏失败保留 `WORKBENCH_UNAVAILABLE`，不再改写成 `FOCUS_LOST`。
+
+### 操作员注意
+
+扩展装 **0.4.98**。中台须是含 `REQUIRED_EXTENSION_VERSION=0.4.98` 的包装 hub，覆盖后 Reload。桌面仍是 **0.1.0**。iOS 仍是 TestFlight **56**。Android 仍是 **0.1.27**（versionCode 28）。中转不用升。锁屏贴图、锁屏下新开窗并可见，仍受操作系统限制。若锁屏下 `getAllWindows()` 同样为空，绑定续聊仍可能 `WORKBENCH_UNAVAILABLE`。
+
 ## 2026-12-02 — 扩展 0.4.97 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
 
 ### 修复
