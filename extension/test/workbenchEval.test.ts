@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateInWorkbench, findPageByTitle, findPageWithMarker, isWorkbenchUrl, pickWorkbenchPage, raiseWorkbenchPage, stampWorkbenchByOwnerWindow, stampWorkbenchByToken, workbenchClaimTitle, workbenchEvalAvailable } from "../src/workbenchEval";
+import { collectPagesFromWindow, evaluateInWorkbench, findPageByTitle, findPageWithMarker, isWorkbenchUrl, listElectronPages, pickWorkbenchPage, raiseWorkbenchPage, stampWorkbenchByOwnerWindow, stampWorkbenchByToken, workbenchClaimTitle, workbenchEvalAvailable } from "../src/workbenchEval";
 
 const WORKBENCH = "vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html";
 
@@ -378,5 +378,85 @@ describe("workbench eval", () => {
     expect(await stampWorkbenchByOwnerWindow([workbench], "sess-chatkit", webview, from)).toBe(false);
     expect(writes).toEqual([]);
   });
+
+  test("lists workbench pages from BrowserWindow.getAllWindows when getAllWebContents is empty", () => {
+    const workbench = page({ title: "chatkit-middleware - Cursor" });
+    const claim = page({ url: "vscode-webview://claim", electronTitle: "armada-claim-lock" });
+    const other = page({ title: "finclip - Cursor" });
+    const listed = listElectronPages({
+      webContents: { getAllWebContents: () => [] },
+      BrowserWindow: {
+        getAllWindows: () => [
+          {
+            webContents: workbench,
+            getBrowserViews: () => [{ webContents: claim }],
+          },
+          { webContents: other },
+        ],
+      },
+    });
+    expect(listed).toEqual([workbench, claim, other]);
+    expect(findPageByTitle(listed, "armada-claim-lock")).toBe(claim);
+  });
+
+  test("collects nested contentView children and child windows, and does not list the same page twice", () => {
+    const main = page({ title: "main" });
+    const nested = page({ url: "vscode-webview://nested", electronTitle: "armada-claim-nested" });
+    const childWin = page({ title: "child-window" });
+    const listed = collectPagesFromWindow({
+      webContents: main,
+      contentView: {
+        children: [{ webContents: nested }, { getChildren: () => [{ webContents: main }] }],
+      },
+      getChildWindows: () => [{ webContents: childWin }],
+    });
+    expect(listed).toEqual([main, nested, childWin]);
+  });
+
+  test("listElectronPages is empty when both getAllWebContents and getAllWindows are empty", () => {
+    expect(listElectronPages({
+      webContents: { getAllWebContents: () => [] },
+      BrowserWindow: { getAllWindows: () => [] },
+    })).toEqual([]);
+    expect(listElectronPages({})).toEqual([]);
+    expect(listElectronPages(null)).toEqual([]);
+  });
+
+  test("stamps this window when the claim panel is only visible as a BrowserView, not in getAllWebContents", async () => {
+    const writesOwner: string[] = [];
+    const writesOther: string[] = [];
+    const logs: string[] = [];
+    const title = workbenchClaimTitle("sess-chatkit", "lock");
+    const ownerWorkbench = page({ title: "", writes: writesOwner });
+    const otherWorkbench = page({ title: "", writes: writesOther });
+    const claim = page({ url: "vscode-webview://claim", electronTitle: title });
+    const listed = listElectronPages({
+      webContents: { getAllWebContents: () => [] },
+      BrowserWindow: {
+        getAllWindows: () => [
+          { webContents: ownerWorkbench, getBrowserViews: () => [{ webContents: claim }] },
+          { webContents: otherWorkbench },
+        ],
+      },
+    });
+    const owner = findPageByTitle(listed, title);
+    expect(owner).toBe(claim);
+    const from = (candidate: typeof ownerWorkbench) => {
+      if (candidate === otherWorkbench) {
+        return { show() {}, focus() {}, getTitle: () => "", mainWebContents: otherWorkbench, windowKey: 2 };
+      }
+      return { show() {}, focus() {}, getTitle: () => "", mainWebContents: ownerWorkbench, windowKey: 1 };
+    };
+    expect(await stampWorkbenchByOwnerWindow(
+      listed.filter((candidate) => candidate !== claim),
+      "sess-chatkit",
+      owner!,
+      from,
+      (line) => logs.push(line),
+    )).toBe(true);
+    expect(writesOwner).toEqual(["sess-chatkit"]);
+    expect(writesOther).toEqual([]);
+  });
+
 
 });

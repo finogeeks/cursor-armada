@@ -14,11 +14,89 @@ type Page = {
   getTitle?: () => string;
 };
 
+type ElectronViewHandle = {
+  webContents?: Page;
+  children?: ElectronViewHandle[];
+  getChildren?: () => ElectronViewHandle[];
+};
+
+type ElectronWindowHandle = {
+  id?: number | string;
+  getTitle?: () => string;
+  webContents?: Page;
+  getBrowserViews?: () => Array<{ webContents?: Page }>;
+  getChildWindows?: () => ElectronWindowHandle[];
+  contentView?: ElectronViewHandle;
+};
+
 type ElectronLike = {
   webContents?: {
     getAllWebContents(): Page[];
   };
+  BrowserWindow?: {
+    fromWebContents?: (page: Page) => (FocusableWindow & { webContents?: Page }) | null;
+    getAllWindows?: () => ElectronWindowHandle[];
+  };
 };
+
+/**
+ * 锁屏下 `webContents.getAllWebContents()` 可能是空的；本窗 BrowserWindow 及其
+ * BrowserView / contentView 仍可能列得出来。认窗不要只走这一张总表。
+ * Cursor 3.32.25 / vscode 1.147.0 没有公开的绑定对话 autoSubmit 命令，
+ * `composer.desktopBridge.sendMessage` 还要特性开关和调用令牌，所以续聊仍要
+ * 拿到本窗工作台页才能写入。
+ */
+export function collectPagesFromWindow(
+  win: ElectronWindowHandle | null | undefined,
+  into: Page[] = [],
+  seen: Set<Page> = new Set(),
+): Page[] {
+  const add = (page?: Page) => {
+    if (!page || seen.has(page)) return;
+    seen.add(page);
+    into.push(page);
+  };
+  if (!win) return into;
+  try { add(win.webContents); } catch { /* skip */ }
+  try {
+    for (const view of win.getBrowserViews?.() ?? []) add(view.webContents);
+  } catch { /* skip */ }
+  const walk = (view?: ElectronViewHandle) => {
+    if (!view) return;
+    try { add(view.webContents); } catch { /* skip */ }
+    let children: ElectronViewHandle[] = [];
+    try { children = view.children ?? view.getChildren?.() ?? []; } catch { children = []; }
+    for (const child of children) walk(child);
+  };
+  try { walk(win.contentView); } catch { /* skip */ }
+  try {
+    for (const child of win.getChildWindows?.() ?? []) collectPagesFromWindow(child, into, seen);
+  } catch { /* skip */ }
+  return into;
+}
+
+export function listElectronPages(electron: ElectronLike | null | undefined): Page[] {
+  const seen = new Set<Page>();
+  const pages: Page[] = [];
+  const addAll = (list: Page[]) => {
+    for (const page of list) {
+      if (!page || seen.has(page)) continue;
+      seen.add(page);
+      pages.push(page);
+    }
+  };
+  try { addAll(electron?.webContents?.getAllWebContents?.() ?? []); } catch { /* skip */ }
+  try {
+    for (const win of electron?.BrowserWindow?.getAllWindows?.() ?? []) {
+      collectPagesFromWindow(win, pages, seen);
+    }
+  } catch { /* skip */ }
+  return pages;
+}
+
+export function electronWindowCount(electron: ElectronLike | null | undefined): number {
+  try { return electron?.BrowserWindow?.getAllWindows?.()?.length ?? 0; } catch { return 0; }
+}
 
 export type WorkbenchTarget = {
   /** vscode.env.sessionId。只对 data-armada-window-id 印章，不对 vscodeWindowId。 */
@@ -167,18 +245,10 @@ function preferredPage(
 }
 
 export function workbenchEvalAvailable(): boolean {
-  const electron = loadElectron();
-  const pages = electron?.webContents?.getAllWebContents?.() ?? [];
-  return pages.some((page) => {
-    try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
-  });
+  return allWorkbenchPages().length > 0;
 }
 
-type ElectronFocus = ElectronLike & {
-  BrowserWindow?: {
-    fromWebContents?: (page: Page) => (FocusableWindow & { webContents?: Page }) | null;
-  };
-};
+type ElectronFocus = ElectronLike;
 
 function fromElectronWindow(page: WorkbenchPage): FocusableWindow | null {
   const electron = loadElectron() as ElectronFocus | null;
@@ -201,15 +271,13 @@ function fromElectronWindow(page: WorkbenchPage): FocusableWindow | null {
 }
 
 function allWorkbenchPages(): WorkbenchPage[] {
-  const electron = loadElectron();
-  return (electron?.webContents?.getAllWebContents?.() ?? []).filter((page) => {
+  return allPages().filter((page) => {
     try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
-  }) as WorkbenchPage[];
+  });
 }
 
 function allPages(): WorkbenchPage[] {
-  const electron = loadElectron();
-  return (electron?.webContents?.getAllWebContents?.() ?? []) as WorkbenchPage[];
+  return listElectronPages(loadElectron()) as WorkbenchPage[];
 }
 
 /**
@@ -293,9 +361,7 @@ export async function raiseWorkbenchPage(
 
 /** 聚焦本扩展所在的 Cursor 窗口。失败时返回 false，调用方再走后备路径。 */
 export async function focusWorkbenchWindow(windowId?: string, workspaceFolder?: string): Promise<boolean> {
-  const electron = loadElectron() as ElectronFocus | null;
-  const pages = (electron?.webContents?.getAllWebContents?.() ?? []) as WorkbenchPage[];
-  return raiseWorkbenchPage(pages, { windowId, workspaceFolder }, fromElectronWindow);
+  return raiseWorkbenchPage(allPages(), { windowId, workspaceFolder }, fromElectronWindow);
 }
 
 type DebuggablePage = WorkbenchPage & {
@@ -500,7 +566,7 @@ export async function claimWorkbenchForThisWindow(
   const log = deps.log ?? workbenchLog;
   if (!id) return false;
   const workbench = allWorkbenchPages();
-  log(`workbench claim start windowId=${id} workbench=${workbench.length} all=${allPages().length}`);
+  log(`workbench claim start windowId=${id} workbench=${workbench.length} all=${allPages().length} windows=${electronWindowCount(loadElectron())}`);
   if (await ensureWorkbenchStamp(id)) {
     log("workbench claim already stamped");
     return true;
@@ -521,7 +587,7 @@ export async function claimWorkbenchForThisWindow(
       const byMarker = byTitle ? null : await findPageWithMarker(listed, marker);
       const owner = byTitle ?? byMarker;
       if (!owner) {
-        log(`workbench claim owner=missing after ${delay}ms all=${listed.length} title=${title}`);
+        log(`workbench claim owner=missing after ${delay}ms all=${listed.length} windows=${electronWindowCount(loadElectron())} title=${title}`);
         continue;
       }
       log(`workbench claim owner=${byTitle ? "title" : "marker"} after ${delay}ms`);
