@@ -1,18 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateInWorkbench, isWorkbenchUrl, pickWorkbenchPage, raiseWorkbenchPage, workbenchEvalAvailable } from "../src/workbenchEval";
+import { evaluateInWorkbench, isWorkbenchUrl, pickWorkbenchPage, raiseWorkbenchPage, stampWorkbenchByToken, workbenchEvalAvailable } from "../src/workbenchEval";
 
 const WORKBENCH = "vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html";
 
 function page(opts: {
   title?: string;
   stamp?: string;
+  token?: string;
   vscodeWindowId?: string;
   url?: string;
   onFocus?: () => void;
+  writes?: string[];
 }) {
   return {
     getURL: () => opts.url ?? WORKBENCH,
     executeJavaScript: async (source: string) => {
+      if (source.includes("indexOf") && source.includes("HIT")) {
+        const token = opts.token ?? "";
+        return token && source.includes(JSON.stringify(token)) ? "HIT" : "MISS";
+      }
+      if (source.includes("setAttribute") && source.includes("data-armada-window-id")) {
+        const m = source.match(/setAttribute\("data-armada-window-id", "([^"]+)"\)/);
+        if (m && opts.writes) opts.writes.push(m[1]!);
+        return "OK";
+      }
       if (source.includes("data-armada-window-id")) return opts.stamp ?? "";
       if (source.includes("document.title")) return opts.title ?? "";
       if (source.includes("vscodeWindowId")) return opts.vscodeWindowId ?? "";
@@ -109,4 +120,48 @@ describe("workbench eval", () => {
       getTitle: () => candidate === pages[0] ? "index.ts - chatkit-middleware - Cursor" : "main.ts - finsafe - Cursor",
     }))).toBe(false);
   });
+
+  test("picks the stamped window even when every title is empty, as when the screen is locked", async () => {
+    const pages = [
+      page({ stamp: "sess-finclip", title: "" }),
+      page({ stamp: "sess-chatkit", title: "" }),
+    ];
+    const picked = await pickWorkbenchPage(pages, { windowId: "sess-chatkit", workspaceFolder: "chatkit-middleware" });
+    expect(picked).toBe(pages[1]);
+  });
+
+  test("does not guess when two workbench pages have empty titles and no stamp", async () => {
+    const pages = [
+      page({ title: "" }),
+      page({ title: "" }),
+    ];
+    expect(await pickWorkbenchPage(pages, { windowId: "sess-chatkit", workspaceFolder: "chatkit-middleware" })).toBeNull();
+  });
+
+
+  test("stampWorkbenchByToken writes the unique token page and no other page", async () => {
+    const writesA: string[] = [];
+    const writesB: string[] = [];
+    const pages = [
+      page({ title: "", token: "armada-win:other", writes: writesA }),
+      page({ title: "", token: "armada-win:sess-chatkit", writes: writesB }),
+    ];
+    expect(await stampWorkbenchByToken(pages, "sess-chatkit", "armada-win:sess-chatkit")).toBe(true);
+    expect(writesA).toEqual([]);
+    expect(writesB).toEqual(["sess-chatkit"]);
+  });
+
+  test("stampWorkbenchByToken does not guess when the token hits two pages or none", async () => {
+    const writes: string[] = [];
+    const two = [
+      page({ title: "", token: "armada-win:sess-chatkit", writes }),
+      page({ title: "", token: "armada-win:sess-chatkit", writes }),
+    ];
+    expect(await stampWorkbenchByToken(two, "sess-chatkit", "armada-win:sess-chatkit")).toBe(false);
+    expect(writes).toEqual([]);
+    const none = [page({ title: "", writes }), page({ title: "", writes })];
+    expect(await stampWorkbenchByToken(none, "sess-chatkit", "armada-win:sess-chatkit")).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
 });

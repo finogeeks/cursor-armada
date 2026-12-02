@@ -125,3 +125,66 @@ export async function submitFollowupByKeys(
   await deps.enter();
   return { ok: true };
 }
+
+
+export type InProcessFollowupDeps = {
+  executeCommand: (command: string, ...args: unknown[]) => Promise<unknown>;
+  sleep: (ms: number) => Promise<void>;
+  uriFile: (path: string) => unknown;
+  /** 在已经打开的目标 composer 里写入并提交。不得新开对话。 */
+  submitOpenedComposer: (input: {
+    conversationId: string;
+    prompt: string;
+    attachments?: CommandAttachment[];
+  }) => Promise<{ ok: boolean; reason?: string }>;
+};
+
+/**
+ * 同一条对话续聊，不依赖前台焦点、AX 选窗或模拟按键。
+ * 由已经跑在目标窗里的扩展打开绑定的 composer，再在进程内提交。
+ * 选不中或提交失败就上报，绝不改走 composer.createNew。
+ */
+export async function submitFollowupInProcess(
+  deps: InProcessFollowupDeps,
+  input: {
+    conversationId: string;
+    prompt: string;
+    attachments?: CommandAttachment[];
+    shouldAbort?: () => boolean;
+    model?: string;
+    modelParams?: { id: string; value: string }[];
+    previousModel?: string | null;
+  },
+): Promise<{ ok: boolean; reason?: string }> {
+  const attachments = input.attachments ?? [];
+  const images = attachments.filter((a) => a.kind === "image");
+  const files = attachments.filter((a) => a.kind === "file");
+  const prompt = input.prompt.trim();
+  if (!prompt && images.length === 0 && files.length === 0) {
+    return { ok: false, reason: "EMPTY_PROMPT" };
+  }
+  if (input.shouldAbort?.()) return { ok: false, reason: "CANCELLED" };
+
+  await deps.executeCommand(COMPOSER_OPEN, input.conversationId, { skipFocus: true });
+  if (input.model) {
+    try {
+      await pinComposerModel(deps.executeCommand, input.model, input.previousModel ?? null, input.modelParams ?? []);
+    } catch (err) {
+      return { ok: false, reason: `MODEL_SWITCH_FAILED:${String(err)}` };
+    }
+  }
+  await deps.sleep(200);
+  if (input.shouldAbort?.()) return { ok: false, reason: "CANCELLED" };
+
+  for (const file of files) {
+    await deps.executeCommand(COMPOSER_ADD_FILES, deps.uriFile(file.absPath), { useExactResource: true });
+  }
+  if (files.length) await deps.sleep(150);
+  if (input.shouldAbort?.()) return { ok: false, reason: "CANCELLED" };
+
+  return deps.submitOpenedComposer({
+    conversationId: input.conversationId,
+    prompt,
+    ...(attachments.length ? { attachments } : {}),
+  });
+}

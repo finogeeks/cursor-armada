@@ -292,6 +292,47 @@ export const COMPOSER_FOCUS_JS = `function (prompt, reclaim) {
   return "NON_EMPTY:" + shown;
 }`;
 
+export const COMPOSER_SET_TEXT_JS = `function (text) {
+  ${DRAFT_HELPERS}
+  var els = ${VISIBLE_ELS};
+  if (!els.length) return "NO_INPUT";
+  var want = String(text || "");
+  var el = document.activeElement;
+  if (!el || els.indexOf(el) < 0) {
+    el = null;
+    for (var i = 0; i < els.length; i++) {
+      var raw = armadaComposerText(els[i]);
+      if (raw == null) continue;
+      if (!armadaBreaks(raw).trim()) { el = els[i]; break; }
+      if (!el) el = els[i];
+    }
+  }
+  if (!el) return "NO_EDITOR";
+  if (typeof el.focus === "function") el.focus();
+  var lex = el.__lexicalEditor;
+  if (lex && typeof lex.parseEditorState === "function" && typeof lex.setEditorState === "function") {
+    try {
+      var paras = want.split("\\n");
+      var children = [];
+      for (var p = 0; p < paras.length; p++) {
+        var line = paras[p];
+        children.push({
+          type: "paragraph", version: 1, direction: "ltr", format: "", indent: 0,
+          children: line ? [{ type: "text", version: 1, text: line, detail: 0, format: 0, mode: "normal", style: "" }] : [],
+        });
+      }
+      var state = { root: { type: "root", version: 1, children: children, direction: "ltr", format: "", indent: 0 } };
+      lex.setEditorState(lex.parseEditorState(state));
+      return "OK";
+    } catch (e) {}
+  }
+  var tip = el.editor;
+  if (tip && tip.commands && typeof tip.commands.setContent === "function") {
+    try { tip.commands.setContent(want); return "OK"; } catch (e) {}
+  }
+  return "NO_EDITOR_API";
+}`;
+
 export const COMPOSER_VERIFY_JS = `function (prompt) {
   ${DRAFT_HELPERS}
   var els = ${VISIBLE_ELS};
