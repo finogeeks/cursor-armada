@@ -280,6 +280,44 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
 
   let lastFocus = "";
 
+  function listWindows(): CursorListedWindow[] {
+    try {
+      return parseCursorWindowList(exec(["-e", macListCursorWindowsScript()]));
+    } catch (e) {
+      log(`followup raise list windows failed: ${e instanceof Error ? e.message : String(e)}`);
+      return [];
+    }
+  }
+
+  function logWindows(phase: string, folder: string, hits: CursorListedWindow[], extra = ""): void {
+    log(`followup raise windows ${phase} folder=${folder} focused=${lastFocus} inventory=${cursorWindowInventory(hits)}${extra}`);
+  }
+
+  /** open -b 复用失败后，按 bundle id 列出的窗里精确选中一扇并 AXRaise。0 或 2 扇都不抬。 */
+  async function raiseListedWindow(folder: string): Promise<boolean> {
+    const hits = listWindows();
+    logWindows("before-axraise", folder, hits);
+    const picked = pickCursorWindow(hits, folder);
+    if (!picked) {
+      logWindows("no-unique", folder, hits);
+      return false;
+    }
+    const script = macRaiseWindowByPidScript(picked.title, picked.pid);
+    if (!script) {
+      logWindows("bad-raise-script", folder, hits, ` window=${picked.title} pid=${picked.pid}`);
+      return false;
+    }
+    try {
+      exec(["-e", script]);
+    } catch (e) {
+      log(`followup raise AXRaise failed: ${e instanceof Error ? e.message : String(e)} window=${picked.title} pid=${picked.pid} inventory=${cursorWindowInventory(hits)}`);
+      return false;
+    }
+    const ok = await waitFocused(folder);
+    logWindows(ok ? "axraise-focused" : "axraise-miss", folder, listWindows(), ` window=${picked.title} pid=${picked.pid}`);
+    return ok;
+  }
+
   /** 前台进程名是 Cursor，且键盘焦点窗口的标题属于目标工作区。AXRaise 成功不代表焦点到了这一扇窗。 */
   async function targetFocused(folder: string): Promise<boolean> {
     let focus: { front: string; window: string } | null = null;
@@ -306,8 +344,9 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
 
   /**
    * 生产包没有调试口，扩展宿主也没有窗口句柄。
-   * 用本窗的工作区文件让 Cursor 复用那一扇窗，然后核对焦点。对不上就失败。
-   * 不再按窗口标题去搜、去抬。
+   * 先用本窗的工作区文件让 Cursor 复用那一扇窗并核对焦点。
+   * open -b 没把目标窗提到前台时，再按标题/pid 精确 AXRaise；选不中或焦点仍对不上就失败。
+   * 禁止只 activate 整个 Cursor。未尝试打开工作区时不按标题去搜。
    */
   async function focusTarget(folder: string): Promise<boolean> {
     if (await targetFocused(folder)) return true;
@@ -316,10 +355,12 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
       try { raised = await raise(); } catch { raised = false; }
       if (raised && await waitFocused(folder)) return true;
     }
-    if (await tryOpenWorkspace() && await waitFocused(folder)) {
+    const opened = await tryOpenWorkspace();
+    if (opened && await waitFocused(folder)) {
       log(`followup raise open workspace focused folder=${folder} window=${lastFocus}`);
       return true;
     }
+    if (opened && await raiseListedWindow(folder)) return true;
     log(`followup raise focus not on target folder=${folder} focused=${lastFocus}`);
     return false;
   }

@@ -282,6 +282,9 @@ describe("mac composer keys", () => {
     });
     await expect(sim.sender("desk").paste()).rejects.toThrow("FOCUS_LOST");
     expect(sim.keys).toEqual([]);
+    expect(sim.calls.some((s) => s.includes("unix id of p"))).toBe(true);
+    expect(sim.calls.some((s) => s.includes("AXRaise"))).toBe(true);
+    expect(sim.calls.some((s) => s.includes("activate"))).toBe(false);
   });
 
   test("does not search window titles when the workspace file cannot be opened", async () => {
@@ -449,20 +452,110 @@ describe("mac composer keys", () => {
   });
 
   test("focus that stays on another workspace receives no keys", async () => {
-    let opened = 0;
+    const lines: string[] = [];
     const sender = createMacKeySender({
       sleep: async () => {},
       windowTitle: "chatkit-middleware",
       raise: async () => false,
-      openWorkspace: async () => { opened += 1; return true; },
+      log: (line) => lines.push(line),
+      openWorkspace: async () => true,
       exec: (args) => {
         const script = args[1] ?? "";
-        if (script.includes("AXFocusedWindow")) return `Cursor\nGrok Build Settings — finclip (Workspace)\n${CURSOR_BUNDLE_ID}`;
-        if (isListScript(script) || script.includes("AXRaise")) throw new Error("title search");
+        if (script.includes("AXFocusedWindow")) {
+          return `Cursor\nGrok Build Settings — finclip (Workspace)\n${CURSOR_BUNDLE_ID}`;
+        }
+        if (isListScript(script)) {
+          return "8\tGrok Build Settings — finclip (Workspace)\n";
+        }
+        if (script.includes("AXRaise")) throw new Error("must not raise a non-unique/wrong window");
+        if (script.includes("activate")) throw new Error("must not activate the whole app");
         throw new Error(`unexpected ${script}`);
       },
     });
     await expect(sender.paste()).rejects.toThrow("FOCUS_LOST");
-    expect(opened).toBe(1);
+    expect(lines.some((l) => l.includes("Grok Build Settings — finclip (Workspace)"))).toBe(true);
+  });
+
+  test("open -b leaving only the product title is recovered by AXRaise of the unique workspace window", async () => {
+    const chatkit = "Grok Build Settings — chatkit-middleware (Workspace)";
+    const finclip = "README.md — finclip (Workspace)";
+    const sim = focusSim({
+      windows: ["Grok Build", chatkit, finclip],
+      front: "Cursor",
+      focused: "Grok Build",
+      raiseMoves: true,
+      openMoves: "Grok Build",
+    });
+    await sim.sender("chatkit-middleware").paste();
+    expect(sim.opened).toBe(1);
+    expect(sim.calls.some((s) => s.includes("unix id of p"))).toBe(true);
+    expect(sim.calls.some((s) => s.includes("AXRaise") && s.includes(chatkit))).toBe(true);
+    expect(sim.calls.some((s) => s.includes("activate"))).toBe(false);
+    expect(sim.keys).toEqual([macKeyScript("V")]);
+    expect(sim.keyFocus).toEqual([chatkit]);
+  });
+
+  test("logs the full Cursor window list before the AXRaise fallback and when it still misses", async () => {
+    const chatkit = "index.ts — chatkit-middleware (Workspace) — Grok Build";
+    const lines: string[] = [];
+    const state = { focused: "Grok Build" };
+    let listed = 0;
+    const sender = createMacKeySender({
+      sleep: async () => {},
+      windowTitle: "chatkit-middleware",
+      raise: async () => false,
+      log: (line) => lines.push(line),
+      openWorkspace: async () => {
+        state.focused = "Grok Build";
+        return true;
+      },
+      exec: (args) => {
+        const script = args[1] ?? "";
+        if (script.includes("AXFocusedWindow")) return `Cursor\n${state.focused}\n${CURSOR_BUNDLE_ID}`;
+        if (isListScript(script)) {
+          listed += 1;
+          return [
+            "7\t",
+            "8\tGrok Build",
+            `8\t${chatkit}`,
+            "9\tGrok Build Settings — finclip (Workspace)",
+          ].join("\n") + "\n";
+        }
+        if (script.includes("AXRaise")) {
+          // Raise reports ok but focus stays on the product-name window, as in the 21:36 miss.
+          return "";
+        }
+        if (script.includes("activate")) throw new Error("must not activate the whole app");
+        throw new Error(`unexpected ${script}`);
+      },
+    });
+    await expect(sender.paste()).rejects.toThrow("FOCUS_LOST");
+    expect(listed).toBeGreaterThanOrEqual(1);
+    const inventoryLines = lines.filter((l) => l.includes("Grok Build") && l.includes(chatkit) && l.includes("finclip"));
+    expect(inventoryLines.length).toBeGreaterThanOrEqual(1);
+    expect(lines.some((l) => l.includes("8:") && l.includes(chatkit))).toBe(true);
+  });
+
+  test("two matching workspace windows are not raised or sent keys", async () => {
+    const lines: string[] = [];
+    const a = "Grok Build Settings — chatkit-middleware (Workspace)";
+    const b = "index.ts — chatkit-middleware (Workspace) — Grok Build";
+    const sender = createMacKeySender({
+      sleep: async () => {},
+      windowTitle: "chatkit-middleware",
+      raise: async () => false,
+      log: (line) => lines.push(line),
+      openWorkspace: async () => true,
+      exec: (args) => {
+        const script = args[1] ?? "";
+        if (script.includes("AXFocusedWindow")) return `Cursor\nGrok Build\n${CURSOR_BUNDLE_ID}`;
+        if (isListScript(script)) return `8\t${a}\n9\t${b}\n`;
+        if (script.includes("AXRaise")) throw new Error("must not raise when two windows match");
+        if (script.includes("activate")) throw new Error("must not activate the whole app");
+        throw new Error(`unexpected ${script}`);
+      },
+    });
+    await expect(sender.paste()).rejects.toThrow("FOCUS_LOST");
+    expect(lines.some((l) => l.includes(a) && l.includes(b))).toBe(true);
   });
 });
