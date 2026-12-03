@@ -40,7 +40,29 @@ class ChromeLogicTest {
         assertEquals(80f, detailPromptShownHeight(80f))
         assertEquals(180f, detailPromptShownHeight(400f))
         assertEquals(80f, detailReplyShownHeight(10f))
-        assertEquals(400f, detailReplyShownHeight(400f))
+        assertEquals(180f, detailReplyShownHeight(400f, expanded = false))
+        assertEquals(400f, detailReplyShownHeight(400f, expanded = true))
+        assertEquals(MARKDOWN_SAFE_MAX_HEIGHT, detailReplyShownHeight(8_000f, expanded = true))
+    }
+
+    @Test
+    fun markdownStaysCollapsedUntilExpandedAndCapsForSafety() {
+        assertFalse(markdownOverflows(120f, DETAIL_PROMPT_MAX_HEIGHT))
+        assertTrue(markdownOverflows(240f, DETAIL_PROMPT_MAX_HEIGHT))
+        assertEquals(180f, markdownShownHeight(2_000f, expanded = false, collapsedCap = 180f))
+        assertEquals(900f, markdownShownHeight(900f, expanded = true, collapsedCap = 180f))
+        assertEquals(1_200f, markdownShownHeight(8_000f, expanded = true, collapsedCap = 180f, safeMax = 1_200f))
+        assertFalse(markdownInternalScroll(180f, 180f))
+        assertTrue(markdownInternalScroll(2_000f, 180f))
+        assertEquals(CHAT_TURN_MAX_HEIGHT, markdownShownHeight(600f, expanded = false, collapsedCap = CHAT_TURN_MAX_HEIGHT))
+    }
+
+    @Test
+    fun markdownSafeMaxRespectsDensityAndScreen() {
+        assertEquals(minOf(MARKDOWN_SAFE_MAX_HEIGHT, MARKDOWN_TEXTURE_BUDGET_PX / 3f), markdownSafeMaxHeight(3f))
+        assertEquals(minOf(MARKDOWN_SAFE_MAX_HEIGHT, MARKDOWN_TEXTURE_BUDGET_PX / 4f), markdownSafeMaxHeight(4f))
+        assertEquals(minOf(MARKDOWN_SAFE_MAX_HEIGHT, MARKDOWN_TEXTURE_BUDGET_PX / 2f, 600f * 0.85f), markdownSafeMaxHeight(2f, screenHeight = 600f))
+        assertEquals(MARKDOWN_SAFE_MAX_HEIGHT, markdownSafeMaxHeight(1f))
     }
 
     @Test

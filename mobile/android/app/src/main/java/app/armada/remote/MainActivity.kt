@@ -97,11 +97,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -1499,11 +1501,28 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
 }
 
 @Composable
+fun rememberMarkdownSafeMaxDp(): Float {
+    val density = LocalDensity.current.density
+    val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
+    return markdownSafeMaxHeight(density, screenH)
+}
+
+@Composable
+fun MarkdownFade(color: Color, visible: Boolean) {
+    if (!visible) return
+    Box(
+        Modifier.fillMaxWidth().height(28.dp)
+            .background(Brush.verticalGradient(listOf(color.copy(alpha = 0f), color))),
+    )
+}
+
+@Composable
 fun DetailPromptCard(label: String, text: String) {
     var contentH by remember(text) { mutableFloatStateOf(40f) }
     var expanded by remember(text) { mutableStateOf(false) }
-    val overflows = contentH > DETAIL_PROMPT_MAX_HEIGHT
-    val shown = if (expanded) maxOf(contentH, 24f) else detailPromptShownHeight(contentH)
+    val safeMax = rememberMarkdownSafeMaxDp()
+    val overflows = markdownOverflows(contentH, DETAIL_PROMPT_MAX_HEIGHT)
+    val shown = markdownShownHeight(contentH, expanded, DETAIL_PROMPT_MAX_HEIGHT, minHeight = 24f, safeMax = safeMax)
     val bubble = LocalIosPalette.current.secondary
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bubble).padding(12.dp),
@@ -1514,13 +1533,15 @@ fun DetailPromptCard(label: String, text: String) {
             if (overflows) BarButton(if (expanded) "收起" else "展开", compact = true) { expanded = !expanded }
         }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(shown.dp)) {
-            MarkdownFrame(text, heightDp = maxOf(contentH, 24f), onHeight = { contentH = it })
-            if (overflows && !expanded) {
-                Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
-                        .background(Brush.verticalGradient(listOf(bubble.copy(alpha = 0f), bubble))),
-                )
+        Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
+            MarkdownFrame(
+                text,
+                heightDp = shown,
+                onHeight = { contentH = it },
+                scrollable = expanded && markdownInternalScroll(contentH, shown),
+            )
+            Box(Modifier.align(Alignment.BottomCenter)) {
+                MarkdownFade(bubble, overflows && !expanded)
             }
         }
     }
@@ -1529,9 +1550,31 @@ fun DetailPromptCard(label: String, text: String) {
 @Composable
 fun DetailReplyBlock(text: String?, isLive: Boolean, onOpenFile: (String) -> Unit = {}) {
     var height by remember(text) { mutableFloatStateOf(80f) }
+    var expanded by remember(text) { mutableStateOf(false) }
+    val safeMax = rememberMarkdownSafeMaxDp()
+    val overflows = markdownOverflows(height, DETAIL_PROMPT_MAX_HEIGHT)
+    val shown = detailReplyShownHeight(height, expanded, safeMax = safeMax)
+    val page = MaterialTheme.colorScheme.background
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!text.isNullOrEmpty()) {
-            MarkdownFrame(text, heightDp = detailReplyShownHeight(height), onHeight = { height = it }, onWorkspaceFile = onOpenFile)
+            if (overflows) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.weight(1f))
+                    BarButton(if (expanded) "收起" else "展开", compact = true) { expanded = !expanded }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
+                MarkdownFrame(
+                    text,
+                    heightDp = shown,
+                    onHeight = { height = it },
+                    onWorkspaceFile = onOpenFile,
+                    scrollable = expanded && markdownInternalScroll(height, shown),
+                )
+                Box(Modifier.align(Alignment.BottomCenter)) {
+                    MarkdownFade(page, overflows && !expanded)
+                }
+            }
         } else {
             Text(if (isLive) "还没有终态正文" else "没有正文", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         }
@@ -1732,12 +1775,14 @@ private class MarkdownHolder {
     var lastKey = ""
     var onHeight: (Float) -> Unit = {}
     var onWorkspaceFile: ((String) -> Unit)? = null
+    var scrollable = false
 }
 
 @Composable
-fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> Unit)? = null, onWorkspaceFile: ((String) -> Unit)? = null) {
+fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> Unit)? = null, onWorkspaceFile: ((String) -> Unit)? = null, scrollable: Boolean = false) {
     val fontScale = LocalFontScale.current
     val theme = LocalAppTheme.current
+    val safeMax = rememberMarkdownSafeMaxDp()
     var measured by remember(text, fontScale, theme) { mutableFloatStateOf(heightDp ?: 80f) }
     val holder = remember { MarkdownHolder() }
     holder.onHeight = { h ->
@@ -1745,7 +1790,9 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
         onHeight?.invoke(h)
     }
     holder.onWorkspaceFile = onWorkspaceFile
-    val shown = heightDp ?: maxOf(measured, 80f)
+    val requested = heightDp ?: maxOf(measured, 80f)
+    val shown = minOf(requested, safeMax)
+    holder.scrollable = scrollable || (heightDp == null && markdownInternalScroll(measured, shown))
     AndroidView(
         factory = { c ->
             WebView(c).apply {
@@ -1757,10 +1804,20 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 addJavascriptInterface(MermaidBridge(this, holder), "ArmadaMermaid")
                 setOnTouchListener { v, event ->
-                    if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (holder.scrollable) {
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                                v.parent?.requestDisallowInterceptTouchEvent(false)
+                        }
+                        false
+                    } else {
+                        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                        }
+                        event.actionMasked == MotionEvent.ACTION_MOVE
                     }
-                    event.actionMasked == MotionEvent.ACTION_MOVE
                 }
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String?) {
@@ -1798,6 +1855,9 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
             }
         },
         update = { web ->
+            web.isVerticalScrollBarEnabled = holder.scrollable
+            web.isNestedScrollingEnabled = holder.scrollable
+            if (!holder.scrollable) web.scrollTo(0, 0)
             val key = "$text|$fontScale|$theme"
             if (holder.lastKey != key) {
                 holder.lastKey = key
@@ -1806,7 +1866,7 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
                 web.loadDataWithBaseURL(base, html, "text/html", "utf-8", null)
             }
         },
-        modifier = Modifier.fillMaxWidth().height(shown.dp),
+        modifier = Modifier.fillMaxWidth().height(shown.dp).clipToBounds(),
     )
 }
 
@@ -1938,19 +1998,47 @@ fun ProcessFold(item: ChatItemDto.Process) {
 fun ChatTurnBubble(turn: ChatTurnDto) {
     val user = turn.role == "user"
     var height by remember(turn.text) { mutableFloatStateOf(24f) }
+    var expanded by remember(turn.text) { mutableStateOf(false) }
+    val safeMax = rememberMarkdownSafeMaxDp()
+    val overflows = markdownOverflows(height, CHAT_TURN_MAX_HEIGHT)
+    val shown = markdownShownHeight(height, expanded, CHAT_TURN_MAX_HEIGHT, minHeight = 24f, safeMax = safeMax)
+    val bubble = LocalIosPalette.current.secondary
+    val fade = if (user) bubble else MaterialTheme.colorScheme.background
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
-        Box(
+        Column(
             Modifier
                 .fillMaxWidth(if (user) 0.78f else 1f)
                 .then(
                     if (user) {
-                        Modifier.clip(RoundedCornerShape(16.dp)).background(LocalIosPalette.current.secondary).padding(horizontal = 14.dp, vertical = 8.dp)
+                        Modifier.clip(RoundedCornerShape(16.dp)).background(bubble).padding(horizontal = 14.dp, vertical = 8.dp)
                     } else {
                         Modifier
                     },
                 ),
+            horizontalAlignment = if (user) Alignment.End else Alignment.Start,
         ) {
-            MarkdownFrame(turn.text, heightDp = height, onHeight = { height = it })
+            Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
+                MarkdownFrame(
+                    turn.text,
+                    heightDp = shown,
+                    onHeight = { height = it },
+                    scrollable = expanded && markdownInternalScroll(height, shown),
+                )
+                Box(Modifier.align(Alignment.BottomCenter)) {
+                    MarkdownFade(fade, overflows && !expanded)
+                }
+            }
+            if (overflows) {
+                Text(
+                    if (expanded) "收起" else "显示更多",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable { expanded = !expanded }
+                        .padding(top = 6.dp),
+                )
+            }
         }
     }
 }

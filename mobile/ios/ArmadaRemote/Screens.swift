@@ -256,9 +256,44 @@ func runClockText(_ run: RunDTO, now: Date = Date()) -> String? {
 }
 
 let detailPromptMaxHeight: CGFloat = 180
+let chatTurnMaxHeight: CGFloat = 180
+let markdownSafeMaxHeightDefault: CGFloat = 1200
+let markdownTextureBudgetPx: CGFloat = 4096 * 0.7
+
+func markdownSafeMaxHeight(density: CGFloat, screenHeight: CGFloat? = nil) -> CGFloat {
+    let textureCap = markdownTextureBudgetPx / max(density, 1)
+    var caps: [CGFloat] = [markdownSafeMaxHeightDefault, textureCap]
+    if let screenHeight, screenHeight > 0 {
+        caps.append(screenHeight * 0.85)
+    }
+    return caps.min() ?? markdownSafeMaxHeightDefault
+}
+
+func currentMarkdownSafeMaxHeight() -> CGFloat {
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    let screen = scene?.screen ?? UIScreen.main
+    return markdownSafeMaxHeight(density: screen.scale, screenHeight: screen.bounds.height)
+}
+
+func markdownShownHeight(_ contentHeight: CGFloat, expanded: Bool, collapsedCap: CGFloat, minHeight: CGFloat = 24, safeMax: CGFloat = markdownSafeMaxHeightDefault) -> CGFloat {
+    let full = max(contentHeight, minHeight)
+    return expanded ? min(full, safeMax) : min(full, collapsedCap)
+}
+
+func markdownOverflows(_ contentHeight: CGFloat, cap: CGFloat) -> Bool {
+    contentHeight > cap
+}
+
+func markdownInternalScroll(_ contentHeight: CGFloat, layoutHeight: CGFloat) -> Bool {
+    contentHeight > layoutHeight + 0.5
+}
 
 func detailPromptShownHeight(_ contentHeight: CGFloat, cap: CGFloat = detailPromptMaxHeight) -> CGFloat {
-    min(max(contentHeight, 24), cap)
+    markdownShownHeight(contentHeight, expanded: false, collapsedCap: cap, minHeight: 24)
+}
+
+func detailReplyShownHeight(_ contentHeight: CGFloat, expanded: Bool = false, cap: CGFloat = detailPromptMaxHeight, safeMax: CGFloat = markdownSafeMaxHeightDefault) -> CGFloat {
+    markdownShownHeight(contentHeight, expanded: expanded, collapsedCap: cap, minHeight: 80, safeMax: safeMax)
 }
 
 /// 页内主操作。导航栏必须用系统 `Button`，塞进 `ToolbarItem` 会被 iOS 26 玻璃胶囊裁成「源发 / 查看已藏」。
@@ -1584,6 +1619,23 @@ struct DispatchSheet: View {
     }
 }
 
+struct MarkdownFade: View {
+    let color: Color
+    let visible: Bool
+
+    var body: some View {
+        if visible {
+            LinearGradient(
+                colors: [color.opacity(0.0), color],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 28)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 struct DetailPromptCard: View {
     let label: String
     let text: String
@@ -1591,9 +1643,10 @@ struct DetailPromptCard: View {
     @State private var expanded = false
     @Environment(\.hub) private var hub
 
-    private var overflows: Bool { contentHeight > detailPromptMaxHeight }
+    private var safeMax: CGFloat { currentMarkdownSafeMaxHeight() }
+    private var overflows: Bool { markdownOverflows(contentHeight, cap: detailPromptMaxHeight) }
     private var shownHeight: CGFloat {
-        expanded ? max(contentHeight, 24) : detailPromptShownHeight(contentHeight)
+        markdownShownHeight(contentHeight, expanded: expanded, collapsedCap: detailPromptMaxHeight, minHeight: 24, safeMax: safeMax)
     }
 
     var body: some View {
@@ -1609,23 +1662,16 @@ struct DetailPromptCard: View {
                     }
                 }
             }
-            MarkdownWebView(text: text, height: $contentHeight)
+            MarkdownWebView(
+                text: text,
+                height: $contentHeight,
+                scrollEnabled: expanded && markdownInternalScroll(contentHeight, layoutHeight: shownHeight)
+            )
                 .frame(height: shownHeight, alignment: .top)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .clipped()
                 .overlay(alignment: .bottom) {
-                    if overflows && !expanded {
-                        LinearGradient(
-                            colors: [
-                                hub.muted.opacity(0.0),
-                                hub.muted,
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 28)
-                        .allowsHitTesting(false)
-                    }
+                    MarkdownFade(color: hub.muted, visible: overflows && !expanded)
                 }
         }
         .padding(12)
@@ -1640,12 +1686,38 @@ struct DetailReplyBlock: View {
     let isLive: Bool
     @Binding var height: CGFloat
     var onWorkspaceFile: ((String) -> Void)? = nil
+    @State private var expanded = false
+    @Environment(\.hub) private var hub
+
+    private var safeMax: CGFloat { currentMarkdownSafeMaxHeight() }
+    private var overflows: Bool { markdownOverflows(height, cap: detailPromptMaxHeight) }
+    private var shownHeight: CGFloat {
+        detailReplyShownHeight(height, expanded: expanded, safeMax: safeMax)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let text, !text.isEmpty {
-                MarkdownWebView(text: text, height: $height, onWorkspaceFile: onWorkspaceFile)
-                    .frame(height: max(height, 80))
+                if overflows {
+                    HStack {
+                        Spacer(minLength: 0)
+                        VolumeButton(title: expanded ? "收起" : "展开", kind: .quiet, compact: true, expand: false) {
+                            withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                        }
+                    }
+                }
+                MarkdownWebView(
+                    text: text,
+                    height: $height,
+                    onWorkspaceFile: onWorkspaceFile,
+                    scrollEnabled: expanded && markdownInternalScroll(height, layoutHeight: shownHeight)
+                )
+                    .frame(height: shownHeight, alignment: .top)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .clipped()
+                    .overlay(alignment: .bottom) {
+                        MarkdownFade(color: hub.background, visible: overflows && !expanded)
+                    }
             } else if isLive {
                 Text("还没有终态正文").font(.subheadline).foregroundStyle(.secondary)
             } else {
@@ -1653,6 +1725,7 @@ struct DetailReplyBlock: View {
             }
         }
         .padding(.top, 4)
+        .onChange(of: text) { _, _ in expanded = false }
     }
 }
 
@@ -2116,22 +2189,49 @@ struct ChatTurnBubble: View {
     let turn: ChatTurnDTO
     @Environment(\.hub) private var hub
     @State private var height: CGFloat = 20
+    @State private var expanded = false
     private var isUser: Bool { turn.role == "user" }
+    private var safeMax: CGFloat { currentMarkdownSafeMaxHeight() }
+    private var overflows: Bool { markdownOverflows(height, cap: chatTurnMaxHeight) }
+    private var shownHeight: CGFloat {
+        markdownShownHeight(height, expanded: expanded, collapsedCap: chatTurnMaxHeight, minHeight: 20, safeMax: safeMax)
+    }
 
     var body: some View {
-        MarkdownWebView(text: turn.text, height: $height)
-            .frame(height: max(height, 20), alignment: .topLeading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, isUser ? 14 : 0)
-            .padding(.vertical, isUser ? 8 : 0)
-            .background {
-                if isUser {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(hub.muted)
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+            MarkdownWebView(
+                text: turn.text,
+                height: $height,
+                scrollEnabled: expanded && markdownInternalScroll(height, layoutHeight: shownHeight)
+            )
+                .frame(height: shownHeight, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    MarkdownFade(color: isUser ? hub.muted : hub.background, visible: overflows && !expanded)
                 }
+            if overflows {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    Text(expanded ? "收起" : "显示更多")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(hub.mutedForeground)
+                }
+                .buttonStyle(.plain)
             }
-            // 宽度用列表给出的（已经扣过 16pt 内边距）。按整屏算会从右侧溢出，文字贴边。
-            .padding(.leading, isUser ? 48 : 0)
-            .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+        }
+        .padding(.horizontal, isUser ? 14 : 0)
+        .padding(.vertical, isUser ? 8 : 0)
+        .background {
+            if isUser {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(hub.muted)
+            }
+        }
+        // 宽度用列表给出的（已经扣过 16pt 内边距）。按整屏算会从右侧溢出，文字贴边。
+        .padding(.leading, isUser ? 48 : 0)
+        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+        .onChange(of: turn.text) { _, _ in expanded = false }
     }
 }
 
@@ -2307,8 +2407,14 @@ struct WorkspaceFileView: View {
             } else if let file {
                 ScrollView {
                     if markdown {
-                        MarkdownWebView(text: file.text, height: $height, onWorkspaceFile: { nestedPath = $0 })
-                            .frame(height: max(height, 80))
+                        MarkdownWebView(
+                            text: file.text,
+                            height: $height,
+                            onWorkspaceFile: { nestedPath = $0 },
+                            scrollEnabled: markdownInternalScroll(height, layoutHeight: min(max(height, 80), currentMarkdownSafeMaxHeight()))
+                        )
+                            .frame(height: min(max(height, 80), currentMarkdownSafeMaxHeight()), alignment: .top)
+                            .clipped()
                             .padding()
                     } else {
                         Text(file.text)
@@ -2366,8 +2472,13 @@ struct AskView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let overview = ask.questions.first?.options.first?.text,
                    !overview.isEmpty, overview != "Build" {
-                    MarkdownWebView(text: overview, height: $planHeight)
-                        .frame(height: max(planHeight, 80))
+                    MarkdownWebView(
+                        text: overview,
+                        height: $planHeight,
+                        scrollEnabled: markdownInternalScroll(planHeight, layoutHeight: min(max(planHeight, 80), currentMarkdownSafeMaxHeight()))
+                    )
+                        .frame(height: min(max(planHeight, 80), currentMarkdownSafeMaxHeight()), alignment: .top)
+                        .clipped()
                 }
                 if let err { Text(err).foregroundStyle(.red) }
                 if canContinue {

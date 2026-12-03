@@ -423,6 +423,7 @@ struct MarkdownWebView: UIViewRepresentable {
     let text: String
     @Binding var height: CGFloat
     var onWorkspaceFile: ((String) -> Void)? = nil
+    var scrollEnabled: Bool = false
     @EnvironmentObject var appearance: Appearance
 
     func makeCoordinator() -> Coord { Coord() }
@@ -453,6 +454,11 @@ struct MarkdownWebView: UIViewRepresentable {
     func updateUIView(_ webView: MarkdownMeasuringWebView, context: Context) {
         context.coordinator.height = $height
         context.coordinator.onWorkspaceFile = onWorkspaceFile
+        webView.scrollView.isScrollEnabled = scrollEnabled
+        webView.scrollView.bounces = scrollEnabled
+        if !scrollEnabled && webView.scrollView.contentOffset.y != 0 {
+            webView.scrollView.setContentOffset(.zero, animated: false)
+        }
         let key = "\(text)|\(appearance.fontScale)|\(appearance.theme)"
         if context.coordinator.lastKey != key {
             context.coordinator.lastKey = key

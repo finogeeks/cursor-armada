@@ -25,11 +25,45 @@ fun columnHasAlert(runs: List<RunDto>, column: BoardColumn, isUnread: (RunDto) -
 
 const val DETAIL_PROMPT_MAX_HEIGHT = 180f
 
-fun detailPromptShownHeight(contentHeight: Float, cap: Float = DETAIL_PROMPT_MAX_HEIGHT): Float {
-    return minOf(maxOf(contentHeight, 24f), cap)
+const val CHAT_TURN_MAX_HEIGHT = 180f
+
+/** 展开后的布局上限，避免超长 WebView 撑爆显存。实际还会按屏幕和像素密度再压一截。 */
+const val MARKDOWN_SAFE_MAX_HEIGHT = 1200f
+
+const val MARKDOWN_TEXTURE_BUDGET_PX = 4096f * 0.7f
+
+fun markdownSafeMaxHeight(density: Float, screenHeight: Float? = null): Float {
+    val textureCap = MARKDOWN_TEXTURE_BUDGET_PX / density.coerceAtLeast(1f)
+    val screenCap = screenHeight?.takeIf { it > 0f }?.times(0.85f)
+    return listOfNotNull(MARKDOWN_SAFE_MAX_HEIGHT, textureCap, screenCap).minOrNull() ?: MARKDOWN_SAFE_MAX_HEIGHT
 }
 
-fun detailReplyShownHeight(contentHeight: Float): Float = maxOf(contentHeight, 80f)
+fun markdownShownHeight(
+    contentHeight: Float,
+    expanded: Boolean,
+    collapsedCap: Float,
+    minHeight: Float = 24f,
+    safeMax: Float = MARKDOWN_SAFE_MAX_HEIGHT,
+): Float {
+    val full = maxOf(contentHeight, minHeight)
+    return if (expanded) minOf(full, safeMax) else minOf(full, collapsedCap)
+}
+
+fun markdownOverflows(contentHeight: Float, cap: Float): Boolean = contentHeight > cap
+
+fun markdownInternalScroll(contentHeight: Float, layoutHeight: Float): Boolean =
+    contentHeight > layoutHeight + 0.5f
+
+fun detailPromptShownHeight(contentHeight: Float, cap: Float = DETAIL_PROMPT_MAX_HEIGHT): Float {
+    return markdownShownHeight(contentHeight, expanded = false, collapsedCap = cap, minHeight = 24f)
+}
+
+fun detailReplyShownHeight(
+    contentHeight: Float,
+    expanded: Boolean = false,
+    cap: Float = DETAIL_PROMPT_MAX_HEIGHT,
+    safeMax: Float = MARKDOWN_SAFE_MAX_HEIGHT,
+): Float = markdownShownHeight(contentHeight, expanded, cap, minHeight = 80f, safeMax = safeMax)
 
 fun archiveChipSelected(showingArchived: Boolean, columnSelected: Boolean): Boolean {
     return showingArchived.not() && columnSelected
