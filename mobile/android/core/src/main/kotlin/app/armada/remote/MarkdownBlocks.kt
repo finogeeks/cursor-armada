@@ -86,6 +86,133 @@ object MarkdownBlocks {
         else -> 1f
     }
 
+    /** Tokens matching the 0.1.30 WebView CSS (`MarkdownHtml` / `MarkdownHTML`). Units are CSS px / dp / points. */
+    const val BODY_SIZE = 13f
+    const val LINE_HEIGHT = 1.65f
+    const val BLOCK_GAP = 8f
+    const val HEADING_MARGIN_TOP = 12f
+    const val HEADING_MARGIN_BOTTOM = 4f
+    const val RULE_MARGIN = 12f
+    const val H1_SIZE = 16f
+    const val H2_SIZE = 15f
+    const val H3_SIZE = 14f
+    const val LIST_GUTTER = 20f
+    const val QUOTE_BAR = 2f
+    const val QUOTE_PAD = 12f
+    const val INLINE_CODE_SIZE = 12f
+    const val INLINE_CODE_PAD_V = 1f
+    const val INLINE_CODE_PAD_H = 4f
+    const val INLINE_CODE_RADIUS = 4f
+    const val FENCE_PAD = 10f
+    const val FENCE_RADIUS = 6f
+    const val FENCE_SIZE = 12f
+    const val TABLE_SIZE = 12f
+    const val TABLE_CELL_PAD_V = 4f
+    const val TABLE_CELL_PAD_H = 8f
+    const val TABLE_BORDER = 1f
+    /** Draw a single shared grid (outer stroke + internal rules only). */
+    const val TABLE_BORDER_COLLAPSE = true
+
+    fun bodyLineHeight(size: Float = BODY_SIZE): Float = size * LINE_HEIGHT
+
+    fun headingSize(level: Int): Float = when (level) {
+        1 -> H1_SIZE
+        2 -> H2_SIZE
+        else -> H3_SIZE
+    }
+
+    fun documentTopMargin(block: MdBlock): Float = when (block) {
+        is MdBlock.Heading -> HEADING_MARGIN_TOP
+        is MdBlock.Rule -> RULE_MARGIN
+        else -> 0f
+    }
+
+    fun documentBottomMargin(block: MdBlock): Float = when (block) {
+        is MdBlock.Heading -> HEADING_MARGIN_BOTTOM
+        is MdBlock.Rule -> RULE_MARGIN
+        else -> BLOCK_GAP
+    }
+
+    /**
+     * Vertical space before [next] when it follows [prev], matching CSS margin collapse
+     * (adjacent positive margins collapse to the larger one). First block uses its top margin.
+     * The same gaps apply when the document is split into parent-list items.
+     */
+    fun documentGap(prev: MdBlock?, next: MdBlock): Float {
+        val top = documentTopMargin(next)
+        if (prev == null) return top
+        return maxOf(documentBottomMargin(prev), top)
+    }
+
+    fun documentGaps(blocks: List<MdBlock>): List<Float> =
+        blocks.mapIndexed { i, block -> documentGap(blocks.getOrNull(i - 1), block) }
+
+    data class TableColumnLayout(
+        val widths: List<Float>,
+        val horizontalScroll: Boolean,
+    )
+
+    /**
+     * HTML-like table columns: stretch a narrow table to [available], wrap/shrink when
+     * preferred widths overflow but minimums still fit, and only then allow horizontal scroll.
+     * Borders are not included in these content widths.
+     */
+    fun tableColumnLayout(
+        preferredWidths: List<Float>,
+        minWidths: List<Float>,
+        available: Float,
+    ): TableColumnLayout {
+        require(preferredWidths.size == minWidths.size)
+        if (preferredWidths.isEmpty()) return TableColumnLayout(emptyList(), false)
+        val safeMin = minWidths.mapIndexed { i, m ->
+            val pref = maxOf(preferredWidths[i], 0f)
+            m.coerceIn(0f, pref)
+        }
+        val prefs = preferredWidths.mapIndexed { i, p -> maxOf(p, safeMin[i]) }
+        val sumPref = prefs.sum()
+        val sumMin = safeMin.sum()
+        if (!available.isFinite() || available <= 0f) {
+            return TableColumnLayout(prefs, false)
+        }
+        return when {
+            sumPref <= available + 0.01f -> {
+                val extra = (available - sumPref).coerceAtLeast(0f)
+                val each = extra / prefs.size
+                TableColumnLayout(prefs.map { it + each }, false)
+            }
+            sumMin <= available + 0.01f -> {
+                val shrink = sumPref - available
+                val flexible = prefs.mapIndexed { i, p -> p - safeMin[i] }.sum()
+                if (flexible <= 0.01f) TableColumnLayout(safeMin, false)
+                else TableColumnLayout(
+                    prefs.mapIndexed { i, p -> p - shrink * ((p - safeMin[i]) / flexible) },
+                    false,
+                )
+            }
+            else -> TableColumnLayout(prefs, true)
+        }
+    }
+
+    /** Collapsed table width: content columns plus one shared border on every edge. */
+    fun tableGridWidth(columnWidths: List<Float>, border: Float = TABLE_BORDER): Float =
+        if (columnWidths.isEmpty()) 0f
+        else columnWidths.sum() + border * (columnWidths.size + 1)
+
+    fun tableContentAvailable(availableOuter: Float, columnCount: Int, border: Float = TABLE_BORDER): Float {
+        if (columnCount <= 0) return availableOuter.coerceAtLeast(0f)
+        return (availableOuter - border * (columnCount + 1)).coerceAtLeast(0f)
+    }
+
+    fun plainText(spans: List<MdInline>): String = spans.joinToString("") { span ->
+        when (span) {
+            is MdInline.Text -> span.text
+            is MdInline.Code -> span.text
+            is MdInline.Bold -> span.text
+            is MdInline.Italic -> span.text
+            is MdInline.Link -> span.label
+        }
+    }
+
     private fun fenceLang(info: String): String {
         val token = info.trim().split(Regex("\\s+")).firstOrNull() ?: ""
         return token.lowercase()

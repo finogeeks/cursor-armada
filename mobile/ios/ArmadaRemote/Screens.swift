@@ -1702,10 +1702,16 @@ struct DetailReplyBlock: View {
     var onWorkspaceFile: ((String) -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             if let text, !text.isEmpty {
-                ForEach(Array(MarkdownBlocks.flowItems(MarkdownBlocks.parse(text)).enumerated()), id: \.offset) { _, part in
-                    MarkdownBlockColumn(blocks: part.blocks, onWorkspaceFile: onWorkspaceFile)
+                let parts = MarkdownBlocks.flowItems(MarkdownBlocks.parse(text))
+                ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
+                    MarkdownBlockColumn(
+                        blocks: part.blocks,
+                        onWorkspaceFile: onWorkspaceFile,
+                        prevSibling: i == 0 ? nil : parts[i - 1].blocks.last,
+                        isDocumentEnd: i == parts.count - 1
+                    )
                 }
             } else if isLive {
                 Text("还没有终态正文").font(.subheadline).foregroundStyle(.secondary)
@@ -1713,7 +1719,6 @@ struct DetailReplyBlock: View {
                 Text("没有正文").font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .padding(.top, 4)
     }
 }
 
@@ -1786,7 +1791,7 @@ struct RunDetailView: View {
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if let run {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(taskStatusLine(run))
@@ -1824,22 +1829,35 @@ struct RunDetailView: View {
                             text: run.latestPromptBody,
                             contentHeight: $promptHeight
                         )
+                        .padding(.top, 12)
                     }
                     ForEach(Array(processFolds.enumerated()), id: \.offset) { _, item in
                         ProcessFoldRow(label: item.label ?? "思考过程", steps: item.steps ?? [])
+                            .padding(.top, 12)
                     }
                     if let reply = detailVisibleReply(isLive: run.isLive, finalText: run.finalText), !reply.isEmpty {
-                        ForEach(Array(MarkdownBlocks.flowItems(MarkdownBlocks.parse(reply)).enumerated()), id: \.offset) { _, part in
-                            MarkdownBlockColumn(blocks: part.blocks, onWorkspaceFile: { filePath = $0 })
+                        let parts = MarkdownBlocks.flowItems(MarkdownBlocks.parse(reply))
+                        ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
+                            MarkdownBlockColumn(
+                                blocks: part.blocks,
+                                onWorkspaceFile: { filePath = $0 },
+                                prevSibling: i == 0 ? nil : parts[i - 1].blocks.last,
+                                isDocumentEnd: i == parts.count - 1
+                            )
+                            .padding(.top, i == 0 ? 12 : 0)
                         }
                     } else if run.isLive {
                         Text("还没有终态正文").font(.subheadline).foregroundStyle(.secondary)
+                            .padding(.top, 12)
                     } else {
                         Text("没有正文").font(.subheadline).foregroundStyle(.secondary)
+                            .padding(.top, 12)
                     }
                     if let ask = run.pendingAsk {
                         AskView(runId: runId, ask: ask) { await reload() }
+                            .padding(.top, 12)
                     }
+
                     if !run.heldOutbound.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("等待打进 Composer")
@@ -1853,6 +1871,7 @@ struct RunDetailView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
+                        .padding(.top, 12)
                         .background(hub.card, in: RoundedRectangle(cornerRadius: Hub.radius, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: Hub.radius, style: .continuous)
@@ -2192,13 +2211,11 @@ struct ChatTurnBubble: View {
     private var blocks: [MdBlock] { MarkdownBlocks.parse(turn.text) }
 
     var body: some View {
-        VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 0) {
             if collapsed {
                 CollapsedMarkdownGroup(blocks: blocks, fadeColor: isUser ? hub.muted : hub.background, minHeight: 24) { height = $0 }
             } else {
-                ForEach(Array(MarkdownBlocks.flowItems(blocks).enumerated()), id: \.offset) { _, part in
-                    MarkdownBlockColumn(blocks: part.blocks, onWorkspaceFile: onWorkspaceFile)
-                }
+                MarkdownBlockColumn(blocks: blocks, onWorkspaceFile: onWorkspaceFile)
                 .background(
                     GeometryReader { g in
                         Color.clear.preference(key: ChatTurnHeightKey.self, value: g.size.height)
@@ -2409,19 +2426,24 @@ struct WorkspaceFileView: View {
                 Text(err).foregroundStyle(.red).padding()
             } else if let file {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                     if markdown {
-                        ForEach(Array(MarkdownBlocks.flowItems(MarkdownBlocks.parse(file.text)).enumerated()), id: \.offset) { _, part in
-                            MarkdownBlockColumn(blocks: part.blocks, onWorkspaceFile: { nestedPath = $0 })
+                        let fileParts = MarkdownBlocks.flowItems(MarkdownBlocks.parse(file.text))
+                        ForEach(Array(fileParts.enumerated()), id: \.offset) { i, part in
+                            MarkdownBlockColumn(
+                                blocks: part.blocks,
+                                onWorkspaceFile: { nestedPath = $0 },
+                                prevSibling: i == 0 ? nil : fileParts[i - 1].blocks.last,
+                                isDocumentEnd: i == fileParts.count - 1
+                            )
                         }
-                        .padding()
                     } else {
                         Text(file.text)
                             .font(.system(.footnote, design: .monospaced))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
                     }
                     }
+                    .padding()
                 }
             } else {
                 ProgressView().padding()

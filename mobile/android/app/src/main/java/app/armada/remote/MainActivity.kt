@@ -1399,7 +1399,7 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
             },
             modifier = Modifier.fillMaxSize(),
         ) {
-        LazyColumn(Modifier.fillMaxSize().padding(16.dp), state = detailListState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(16.dp), state = detailListState) {
             val r = run
             if (r == null) {
                 item { err?.let { DetailNotice(it) } ?: CircularProgressIndicator() }
@@ -1434,6 +1434,7 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                 if (slot?.canDispatch == false && r.displayError != "CDP_NOT_READY") DetailNotice(operatorMessage("CDP_NOT_READY"))
                 }
                 if (r.latestPromptBody.isNotBlank()) {
+                    item(key = "gap-before-prompt") { Spacer(Modifier.height(12.dp)) }
                     detailPromptItems(
                         label = "最近",
                         text = r.latestPromptBody,
@@ -1444,12 +1445,16 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                     )
                 }
                 processFolds.forEachIndexed { i, fold ->
+                    item(key = "gap-fold-$i") { Spacer(Modifier.height(12.dp)) }
                     item(key = "fold-$i") { ProcessFold(fold) }
                 }
+                item(key = "gap-before-reply") { Spacer(Modifier.height(12.dp)) }
                 detailReplyItems(detailVisibleReply(r.isLive, r.finalText), r.isLive, onOpenFile)
                 r.pendingAsk?.let { ask ->
+                    item(key = "gap-before-ask") { Spacer(Modifier.height(12.dp)) }
                     item(key = "ask-$runId") { AskBlock(vm, runId, ask) { runCatching { adopt(vm.api().run(runId)) } } }
                 }
+                item(key = "gap-before-queues") { Spacer(Modifier.height(12.dp)) }
                 item {
                 if (r.heldOutbound.isNotEmpty()) {
                     Column(
@@ -1562,12 +1567,10 @@ fun DetailPromptCard(label: String, text: String) {
 
 @Composable
 fun DetailReplyBlock(text: String?, isLive: Boolean, onOpenFile: (String) -> Unit = {}) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!text.isNullOrEmpty()) {
-            MarkdownDocument(text, onWorkspaceFile = onOpenFile)
-        } else {
-            Text(if (isLive) "还没有终态正文" else "没有正文", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-        }
+    if (!text.isNullOrEmpty()) {
+        MarkdownDocument(text, onWorkspaceFile = onOpenFile)
+    } else {
+        Text(if (isLive) "还没有终态正文" else "没有正文", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
     }
 }
 
@@ -1601,13 +1604,7 @@ fun AskBlock(vm: SessionVm, runId: String, ask: PendingAskDto, onDone: suspend (
                 val overview = ask.questions.firstOrNull()?.options?.firstOrNull()?.text
                 if (!overview.isNullOrEmpty() && overview != "Build") {
                     val overviewBlocks = remember(overview) { MarkdownBlocks.parse(overview) }
-                    if (MarkdownBlocks.needsLift(overviewBlocks)) {
-                        MarkdownBlocks.flowItems(overviewBlocks).forEach { part ->
-                            MarkdownBlockColumn(part.blocks)
-                        }
-                    } else {
-                        MarkdownBlockColumn(overviewBlocks)
-                    }
+                    MarkdownBlockColumn(overviewBlocks)
                 }
                 err?.let { Text(it, color = StatusRed) }
                 if (canContinue) {
@@ -1959,7 +1956,7 @@ fun WorkspaceFileScreen(
             }
         },
     ) { pad ->
-        LazyColumn(Modifier.padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.padding(pad).padding(16.dp)) {
             err?.let { item { Text(it, color = StatusRed) } }
             val body = file
             if (body == null && err == null) item { CircularProgressIndicator() }

@@ -12,6 +12,14 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +29,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -53,9 +60,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,16 +105,29 @@ fun rememberMarkdownColors(): MarkdownColors {
     }
 }
 
+/** Equivalent of CSS overflow-wrap: anywhere — long tokens wrap instead of tearing the page. */
+private val markdownOverflowWrap = LineBreak(
+    strategy = LineBreak.Strategy.Simple,
+    strictness = LineBreak.Strictness.Default,
+    wordBreak = LineBreak.WordBreak.Default,
+)
+
 @Composable
 fun MarkdownBlockColumn(
     blocks: List<MdBlock>,
     modifier: Modifier = Modifier,
     onWorkspaceFile: ((String) -> Unit)? = null,
-    spacing: Int = 8,
+    prevSibling: MdBlock? = null,
+    isDocumentEnd: Boolean = true,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing.dp)) {
-        blocks.forEach { block ->
-            MarkdownBlockView(block, onWorkspaceFile)
+    Column(modifier.fillMaxWidth()) {
+        blocks.forEachIndexed { i, block ->
+            val prev = if (i == 0) prevSibling else blocks[i - 1]
+            val top = MarkdownBlocks.documentGap(prev, block)
+            val bottom = if (i == blocks.lastIndex && isDocumentEnd) MarkdownBlocks.documentBottomMargin(block) else 0f
+            Box(Modifier.fillMaxWidth().padding(top = top.dp, bottom = bottom.dp)) {
+                MarkdownBlockView(block, onWorkspaceFile)
+            }
         }
     }
 }
@@ -146,42 +169,56 @@ fun CollapsedMarkdownGroup(
 fun MarkdownBlockView(block: MdBlock, onWorkspaceFile: ((String) -> Unit)? = null) {
     val colors = rememberMarkdownColors()
     val body = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 21.sp,
+        fontSize = MarkdownBlocks.BODY_SIZE.sp,
+        lineHeight = MarkdownBlocks.bodyLineHeight().sp,
         color = colors.foreground,
+        lineBreak = markdownOverflowWrap,
     )
     when (block) {
         is MdBlock.Paragraph -> MarkdownInlineText(block.spans, body, onWorkspaceFile)
         is MdBlock.Heading -> {
-            val size = when (block.level) {
-                1 -> 16.sp
-                2 -> 15.sp
-                else -> 14.sp
-            }
+            val size = MarkdownBlocks.headingSize(block.level)
             val weight = if (block.level <= 2) FontWeight.SemiBold else FontWeight.Medium
             MarkdownInlineText(
                 block.spans,
-                TextStyle(fontSize = size, lineHeight = (size.value + 6).sp, fontWeight = weight, color = colors.foreground),
+                TextStyle(
+                    fontSize = size.sp,
+                    lineHeight = MarkdownBlocks.bodyLineHeight(size).sp,
+                    fontWeight = weight,
+                    color = colors.foreground,
+                    lineBreak = markdownOverflowWrap,
+                ),
                 onWorkspaceFile,
             )
         }
-        is MdBlock.Quote -> Row {
-            Box(Modifier.width(2.dp).heightIn(min = 16.dp).background(colors.quote))
+        is MdBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(
+                Modifier
+                    .width(MarkdownBlocks.QUOTE_BAR.dp)
+                    .fillMaxHeight()
+                    .background(colors.quote),
+            )
             MarkdownInlineText(
                 block.spans,
                 body.copy(color = colors.muted),
                 onWorkspaceFile,
-                modifier = Modifier.padding(start = 12.dp),
+                modifier = Modifier.padding(start = MarkdownBlocks.QUOTE_PAD.dp).weight(1f),
             )
         }
-        is MdBlock.Rule -> HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
-        is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        is MdBlock.Rule -> HorizontalDivider(thickness = MarkdownBlocks.TABLE_BORDER.dp, color = colors.border)
+        is MdBlock.ListBlock -> Column(Modifier.fillMaxWidth()) {
             block.items.forEachIndexed { i, spans ->
-                Row(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = if (i == 0) 0.dp else 2.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
                     Text(
                         if (block.ordered) "${i + 1}." else "•",
                         style = body,
-                        modifier = Modifier.width(20.dp),
+                        textAlign = TextAlign.End,
+                        modifier = Modifier
+                            .widthIn(min = MarkdownBlocks.LIST_GUTTER.dp)
+                            .padding(end = 4.dp),
                     )
                     MarkdownInlineText(spans, body, onWorkspaceFile, modifier = Modifier.weight(1f))
                 }
@@ -199,24 +236,50 @@ fun MarkdownInlineText(
     style: TextStyle,
     onWorkspaceFile: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
+    fillMaxWidth: Boolean = true,
 ) {
     val colors = rememberMarkdownColors()
     val context = LocalContext.current
-    val annotated = remember(spans, colors, style) {
-        buildAnnotatedString {
-            spans.forEach { span ->
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val codeStyle = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontSize = MarkdownBlocks.INLINE_CODE_SIZE.sp,
+        color = colors.codeFg,
+    )
+    val (annotated, inlineContent) = remember(spans, colors, style, density, measurer) {
+        val extras = mutableMapOf<String, InlineTextContent>()
+        val text = buildAnnotatedString {
+            spans.forEachIndexed { index, span ->
                 when (span) {
                     is MdInline.Text -> append(span.text)
                     is MdInline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(span.text) }
                     is MdInline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(span.text) }
-                    is MdInline.Code -> withStyle(
-                        SpanStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            background = colors.codeBg,
-                            color = colors.codeFg,
-                        ),
-                    ) { append(span.text) }
+                    is MdInline.Code -> {
+                        val id = "code-$index"
+                        val measured = measurer.measure(span.text, codeStyle)
+                        val padH = with(density) { MarkdownBlocks.INLINE_CODE_PAD_H.dp.toPx() }
+                        val padV = with(density) { MarkdownBlocks.INLINE_CODE_PAD_V.dp.toPx() }
+                        val widthSp = with(density) { (measured.size.width + 2 * padH).toSp() }
+                        val heightSp = with(density) { (measured.size.height + 2 * padV).toSp() }
+                        extras[id] = InlineTextContent(
+                            Placeholder(widthSp, heightSp, PlaceholderVerticalAlign.TextCenter),
+                        ) {
+                            Text(
+                                span.text,
+                                style = codeStyle,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .background(colors.codeBg, RoundedCornerShape(MarkdownBlocks.INLINE_CODE_RADIUS.dp))
+                                    .padding(
+                                        horizontal = MarkdownBlocks.INLINE_CODE_PAD_H.dp,
+                                        vertical = MarkdownBlocks.INLINE_CODE_PAD_V.dp,
+                                    ),
+                            )
+                        }
+                        appendInlineContent(id, span.text)
+                    }
                     is MdInline.Link -> withLink(
                         LinkAnnotation.Clickable(
                             tag = span.href,
@@ -229,8 +292,15 @@ fun MarkdownInlineText(
                 }
             }
         }
+        text to extras
     }
-    Text(annotated, modifier = modifier.fillMaxWidth(), style = style)
+    Text(
+        annotated,
+        modifier = if (fillMaxWidth) modifier.fillMaxWidth() else modifier,
+        style = style.merge(TextStyle(lineBreak = markdownOverflowWrap)),
+        inlineContent = inlineContent,
+        softWrap = true,
+    )
 }
 
 fun openMarkdownHref(context: android.content.Context, href: String, onWorkspaceFile: ((String) -> Unit)?) {
@@ -251,60 +321,118 @@ fun NativeCodeFence(code: String, colors: MarkdownColors) {
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .background(colors.codeBg)
-            .horizontalScroll(rememberScrollState())
-            .padding(10.dp),
+            .clip(RoundedCornerShape(MarkdownBlocks.FENCE_RADIUS.dp))
+            .background(colors.codeBg),
     ) {
-        Text(
-            code,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            color = colors.codeFg,
-            softWrap = false,
-            overflow = TextOverflow.Visible,
-        )
-    }
-}
-
-@Composable
-fun NativeTable(table: MdBlock.Table, colors: MarkdownColors, onWorkspaceFile: ((String) -> Unit)?) {
-    val cellStyle = TextStyle(fontSize = 12.sp, lineHeight = 18.sp, color = colors.foreground)
-    val cols = maxOf(table.head.size, table.body.maxOfOrNull { it.size } ?: 0)
-    fun cells(row: List<List<MdInline>>): List<List<MdInline>> =
-        (0 until cols).map { i -> row.getOrElse(i) { emptyList() } }
-    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        Column {
-            TableRow(cells(table.head), cellStyle, colors, onWorkspaceFile, header = true)
-            table.body.forEach { row ->
-                TableRow(cells(row), cellStyle, colors, onWorkspaceFile, header = false)
-            }
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(MarkdownBlocks.FENCE_PAD.dp),
+        ) {
+            Text(
+                code,
+                fontFamily = FontFamily.Monospace,
+                fontSize = MarkdownBlocks.FENCE_SIZE.sp,
+                lineHeight = MarkdownBlocks.bodyLineHeight(MarkdownBlocks.FENCE_SIZE).sp,
+                color = colors.codeFg,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+            )
         }
     }
 }
 
 @Composable
-private fun TableRow(
+fun NativeTable(table: MdBlock.Table, colors: MarkdownColors, onWorkspaceFile: ((String) -> Unit)?) {
+    val cellStyle = TextStyle(
+        fontSize = MarkdownBlocks.TABLE_SIZE.sp,
+        lineHeight = MarkdownBlocks.bodyLineHeight(MarkdownBlocks.TABLE_SIZE).sp,
+        color = colors.foreground,
+        lineBreak = markdownOverflowWrap,
+    )
+    val headerStyle = cellStyle.copy(fontWeight = FontWeight.SemiBold)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val cols = maxOf(table.head.size, table.body.maxOfOrNull { it.size } ?: 0)
+    fun cells(row: List<List<MdInline>>): List<List<MdInline>> =
+        (0 until cols).map { i -> row.getOrElse(i) { emptyList() } }
+    val measured = remember(table, density.density, density.fontScale, colors.foreground) {
+        fun textWidth(spans: List<MdInline>, style: TextStyle): Float {
+            val text = MarkdownBlocks.plainText(spans).ifEmpty { " " }
+            val result = measurer.measure(text, style, softWrap = false, maxLines = 1)
+            return with(density) { result.size.width.toDp().value }
+        }
+        fun longestToken(spans: List<MdInline>, style: TextStyle): Float {
+            val tokens = MarkdownBlocks.plainText(spans).split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val parts = tokens.ifEmpty { listOf(" ") }
+            return parts.maxOf {
+                with(density) { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width.toDp().value }
+            }
+        }
+        val pad = MarkdownBlocks.TABLE_CELL_PAD_H * 2f
+        val preferred = (0 until cols).map { c ->
+            val headW = if (c < table.head.size) textWidth(table.head[c], headerStyle) else 0f
+            val bodyW = table.body.maxOfOrNull { row -> if (c < row.size) textWidth(row[c], cellStyle) else 0f } ?: 0f
+            maxOf(headW, bodyW) + pad
+        }
+        val minWidths = (0 until cols).map { c ->
+            val headMin = if (c < table.head.size) longestToken(table.head[c], headerStyle) else 0f
+            val bodyMin = table.body.maxOfOrNull { row -> if (c < row.size) longestToken(row[c], cellStyle) else 0f } ?: 0f
+            maxOf(headMin, bodyMin, MarkdownBlocks.TABLE_SIZE) + pad
+        }
+        preferred to minWidths
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val available = if (maxWidth == Dp.Infinity || maxWidth == Dp.Unspecified) 0f else maxWidth.value
+        val layout = MarkdownBlocks.tableColumnLayout(
+            measured.first,
+            measured.second,
+            MarkdownBlocks.tableContentAvailable(available, cols),
+        )
+        val gridWidth = MarkdownBlocks.tableGridWidth(layout.widths)
+        val grid = @Composable {
+            Column(
+                Modifier
+                    .then(if (layout.horizontalScroll) Modifier.width(gridWidth.dp) else Modifier.fillMaxWidth())
+                    .border(MarkdownBlocks.TABLE_BORDER.dp, colors.border)
+                    .padding(MarkdownBlocks.TABLE_BORDER.dp),
+            ) {
+                TableGridRow(cells(table.head), layout.widths, headerStyle, colors, onWorkspaceFile, first = true)
+                table.body.forEach { row ->
+                    TableGridRow(cells(row), layout.widths, cellStyle, colors, onWorkspaceFile, first = false)
+                }
+            }
+        }
+        if (layout.horizontalScroll) {
+            Row(Modifier.horizontalScroll(rememberScrollState())) { grid() }
+        } else {
+            grid()
+        }
+    }
+}
+
+@Composable
+private fun TableGridRow(
     cells: List<List<MdInline>>,
+    widths: List<Float>,
     style: TextStyle,
     colors: MarkdownColors,
     onWorkspaceFile: ((String) -> Unit)?,
-    header: Boolean,
+    first: Boolean,
 ) {
-    Row(Modifier.border(1.dp, colors.border)) {
-        cells.forEach { cell ->
-            Box(
-                Modifier
-                    .widthIn(min = 96.dp)
-                    .border(1.dp, colors.border)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                MarkdownInlineText(
-                    cell,
-                    if (header) style.copy(fontWeight = FontWeight.SemiBold) else style,
-                    onWorkspaceFile,
-                    modifier = Modifier.widthIn(min = 80.dp),
-                )
+    Column(Modifier.fillMaxWidth()) {
+        if (!first) Box(Modifier.fillMaxWidth().height(MarkdownBlocks.TABLE_BORDER.dp).background(colors.border))
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            cells.forEachIndexed { c, cell ->
+                if (c > 0) Box(Modifier.width(MarkdownBlocks.TABLE_BORDER.dp).fillMaxHeight().background(colors.border))
+                Box(
+                    Modifier
+                        .width(widths.getOrElse(c) { 0f }.dp)
+                        .padding(horizontal = MarkdownBlocks.TABLE_CELL_PAD_H.dp, vertical = MarkdownBlocks.TABLE_CELL_PAD_V.dp),
+                    contentAlignment = Alignment.TopStart,
+                ) {
+                    MarkdownInlineText(cell, style, onWorkspaceFile, fillMaxWidth = false)
+                }
             }
         }
     }
@@ -399,9 +527,16 @@ fun LazyListScope.markdownFlowItems(
     blocks: List<MdBlock>,
     onWorkspaceFile: ((String) -> Unit)? = null,
 ) {
-    MarkdownBlocks.flowItems(blocks).forEachIndexed { i, part ->
+    val parts = MarkdownBlocks.flowItems(blocks)
+    parts.forEachIndexed { i, part ->
+        val prev = if (i == 0) null else parts[i - 1].blocks.last()
         item(key = "$keyPrefix-$i") {
-            MarkdownBlockColumn(part.blocks, onWorkspaceFile = onWorkspaceFile)
+            MarkdownBlockColumn(
+                part.blocks,
+                onWorkspaceFile = onWorkspaceFile,
+                prevSibling = prev,
+                isDocumentEnd = i == parts.lastIndex,
+            )
         }
     }
 }
@@ -409,15 +544,7 @@ fun LazyListScope.markdownFlowItems(
 @Composable
 fun MarkdownDocument(text: String, onWorkspaceFile: ((String) -> Unit)? = null) {
     val blocks = remember(text) { MarkdownBlocks.parse(text) }
-    if (MarkdownBlocks.needsLift(blocks)) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MarkdownBlocks.flowItems(blocks).forEach { part ->
-                MarkdownBlockColumn(part.blocks, onWorkspaceFile = onWorkspaceFile)
-            }
-        }
-    } else {
-        MarkdownBlockColumn(blocks, onWorkspaceFile = onWorkspaceFile)
-    }
+    MarkdownBlockColumn(blocks, onWorkspaceFile = onWorkspaceFile)
 }
 
 
@@ -481,9 +608,15 @@ fun LazyListScope.chatTurnItems(
     val parts = MarkdownBlocks.flowItems(blocks)
     parts.forEachIndexed { i, part ->
         val isLast = i == parts.lastIndex && !overflows
+        val prev = if (i == 0) null else parts[i - 1].blocks.last()
         item(key = "$key-$i") {
             ChatTurnShell(user = user, first = i == 0, last = isLast) {
-                MarkdownBlockColumn(part.blocks, onWorkspaceFile = onWorkspaceFile)
+                MarkdownBlockColumn(
+                    part.blocks,
+                    onWorkspaceFile = onWorkspaceFile,
+                    prevSibling = prev,
+                    isDocumentEnd = i == parts.lastIndex,
+                )
             }
         }
     }
@@ -529,11 +662,13 @@ fun LazyListScope.detailPromptItems(
             DetailCardHeader(label, overflows, expanded, onToggle)
         }
     }
-    MarkdownBlocks.flowItems(blocks).forEachIndexed { i, part ->
-        val last = i == MarkdownBlocks.flowItems(blocks).lastIndex && !overflows
+    val parts = MarkdownBlocks.flowItems(blocks)
+    parts.forEachIndexed { i, part ->
+        val last = i == parts.lastIndex && !overflows
+        val prev = if (i == 0) null else parts[i - 1].blocks.last()
         item(key = "prompt-$i") {
             DetailCardShell(first = false, last = last) {
-                MarkdownBlockColumn(part.blocks)
+                MarkdownBlockColumn(part.blocks, prevSibling = prev, isDocumentEnd = i == parts.lastIndex)
             }
         }
     }
@@ -597,7 +732,7 @@ fun DetailCardShell(first: Boolean, last: Boolean, content: @Composable ColumnSc
     )
     Column(
         Modifier.fillMaxWidth().clip(shape).background(bubble).padding(horizontal = 12.dp)
-            .padding(top = if (first) 12.dp else 4.dp, bottom = if (last) 12.dp else 4.dp),
+            .padding(top = if (first) 12.dp else 0.dp, bottom = if (last) 12.dp else 0.dp),
         content = content,
     )
 }

@@ -147,4 +147,119 @@ class MarkdownBlocksTest {
         assertEquals(1.25f, MarkdownBlocks.mdScale("large"))
         assertEquals(1.5f, MarkdownBlocks.mdScale("xlarge"))
     }
+
+    @Test
+    fun documentSpacingStaysEightWhenBlocksAreSplit() {
+        val a = MdBlock.Paragraph(listOf(MdInline.Text("one")))
+        val b = MdBlock.Paragraph(listOf(MdInline.Text("two")))
+        val heading = MdBlock.Heading(1, listOf(MdInline.Text("Title")))
+        val rule = MdBlock.Rule
+        assertEquals(0f, MarkdownBlocks.documentGap(null, a))
+        assertEquals(MarkdownBlocks.BLOCK_GAP, MarkdownBlocks.documentGap(a, b))
+        assertEquals(8f, MarkdownBlocks.documentGap(a, b))
+        // CSS margin collapse: p bottom 8 and h top 12 -> 12; h bottom 4 and p top 0 -> 4.
+        assertEquals(12f, MarkdownBlocks.documentGap(a, heading))
+        assertEquals(4f, MarkdownBlocks.documentGap(heading, b))
+        assertEquals(12f, MarkdownBlocks.documentGap(a, rule))
+        assertEquals(12f, MarkdownBlocks.documentGap(rule, b))
+        val blocks = listOf(a, b, heading, MdBlock.Paragraph(listOf(MdInline.Text("three"))))
+        val items = MarkdownBlocks.flowItems(blocks, threshold = 1)
+        assertEquals(4, items.size)
+        val splitBlocks = items.map { it.blocks.single() }
+        val gaps = MarkdownBlocks.documentGaps(splitBlocks)
+        assertEquals(listOf(0f, 8f, 12f, 4f), gaps)
+        assertEquals(8f, MarkdownBlocks.documentGap(splitBlocks[0], splitBlocks[1]))
+        // Document edges use the block's own CSS margin only — no extra hanging 8.
+        assertEquals(0f, MarkdownBlocks.documentGap(null, a))
+        assertEquals(12f, MarkdownBlocks.documentGap(null, heading))
+        assertEquals(0f, MarkdownBlocks.documentTopMargin(a))
+        assertEquals(8f, MarkdownBlocks.documentBottomMargin(a))
+        assertEquals(4f, MarkdownBlocks.documentBottomMargin(heading))
+        assertEquals(12f, MarkdownBlocks.documentBottomMargin(rule))
+        val list = MdBlock.ListBlock(true, listOf(listOf(MdInline.Text("one"))))
+        val quote = MdBlock.Quote(listOf(MdInline.Text("q")))
+        val fence = MdBlock.CodeFence("txt", "code")
+        val table = MdBlock.Table(listOf(listOf(MdInline.Text("h"))), listOf(listOf(listOf(MdInline.Text("c")))))
+        val mermaid = MdBlock.Mermaid("graph TD; A-->B;")
+        for (block in listOf(a, list, quote, fence, table, mermaid)) {
+            assertEquals(0f, MarkdownBlocks.documentTopMargin(block))
+            assertEquals(8f, MarkdownBlocks.documentBottomMargin(block))
+            assertEquals(8f, MarkdownBlocks.documentGap(a, block))
+        }
+        assertEquals(12f, MarkdownBlocks.documentGap(heading, rule))
+        assertEquals(12f, MarkdownBlocks.documentGap(rule, heading))
+        assertTrue(MarkdownBlocks.TABLE_BORDER_COLLAPSE)
+    }
+
+    @Test
+    fun tableColumnsAlignStretchOrScrollWithoutDoublingBorders() {
+        assertTrue(MarkdownBlocks.TABLE_BORDER_COLLAPSE)
+        assertEquals(4f, MarkdownBlocks.TABLE_CELL_PAD_V)
+        assertEquals(8f, MarkdownBlocks.TABLE_CELL_PAD_H)
+        assertEquals(1f, MarkdownBlocks.TABLE_BORDER)
+        val narrow = MarkdownBlocks.tableColumnLayout(
+            preferredWidths = listOf(40f, 50f),
+            minWidths = listOf(20f, 20f),
+            available = 200f,
+        )
+        assertEquals(2, narrow.widths.size)
+        assertEquals(200f, narrow.widths.sum(), 0.01f)
+        assertFalse(narrow.horizontalScroll)
+        assertEquals(narrow.widths[0] - 40f, narrow.widths[1] - 50f, 0.01f)
+
+        val wrap = MarkdownBlocks.tableColumnLayout(
+            preferredWidths = listOf(180f, 180f),
+            minWidths = listOf(40f, 40f),
+            available = 200f,
+        )
+        assertEquals(200f, wrap.widths.sum(), 0.01f)
+        assertFalse(wrap.horizontalScroll)
+        assertTrue(wrap.widths.all { it >= 40f })
+
+        val wide = MarkdownBlocks.tableColumnLayout(
+            preferredWidths = listOf(150f, 150f, 150f),
+            minWidths = listOf(80f, 80f, 80f),
+            available = 200f,
+        )
+        assertTrue(wide.horizontalScroll)
+        assertEquals(listOf(150f, 150f, 150f), wide.widths)
+        // Content widths are aligned per column; renderers share this list so rows cannot diverge.
+        assertEquals(wide.widths[0], 150f)
+
+        val outer = 200f
+        val content = MarkdownBlocks.tableContentAvailable(outer, columnCount = 2)
+        assertEquals(outer - MarkdownBlocks.TABLE_BORDER * 3f, content, 0.01f)
+        val stretched = MarkdownBlocks.tableColumnLayout(
+            preferredWidths = listOf(40f, 50f),
+            minWidths = listOf(20f, 20f),
+            available = content,
+        )
+        assertFalse(stretched.horizontalScroll)
+        assertEquals(outer, MarkdownBlocks.tableGridWidth(stretched.widths), 0.01f)
+
+        val wideOuter = MarkdownBlocks.tableColumnLayout(
+            preferredWidths = listOf(150f, 150f, 150f),
+            minWidths = listOf(80f, 80f, 80f),
+            available = MarkdownBlocks.tableContentAvailable(200f, 3),
+        )
+        assertTrue(wideOuter.horizontalScroll)
+        assertEquals(
+            450f + MarkdownBlocks.TABLE_BORDER * 4f,
+            MarkdownBlocks.tableGridWidth(wideOuter.widths),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun typographyTokensMatchWebCss() {
+        assertEquals(13f, MarkdownBlocks.BODY_SIZE)
+        assertEquals(1.65f, MarkdownBlocks.LINE_HEIGHT)
+        assertEquals(21.45f, MarkdownBlocks.bodyLineHeight(), 0.001f)
+        assertEquals(16f, MarkdownBlocks.headingSize(1))
+        assertEquals(15f, MarkdownBlocks.headingSize(2))
+        assertEquals(14f, MarkdownBlocks.headingSize(3))
+        assertEquals(20f, MarkdownBlocks.LIST_GUTTER)
+        assertEquals(10f, MarkdownBlocks.FENCE_PAD)
+        assertEquals(6f, MarkdownBlocks.FENCE_RADIUS)
+    }
 }

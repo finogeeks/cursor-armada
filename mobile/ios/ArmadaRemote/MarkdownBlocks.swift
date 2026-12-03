@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum MdInline: Equatable {
     case text(String)
@@ -81,6 +82,122 @@ enum MarkdownBlocks {
         case "xlarge": return 1.5
         default: return 1
         }
+    }
+
+    static let bodySize: CGFloat = 13
+    static let lineHeight: CGFloat = 1.65
+    static let blockGap: CGFloat = 8
+    static let headingMarginTop: CGFloat = 12
+    static let headingMarginBottom: CGFloat = 4
+    static let ruleMargin: CGFloat = 12
+    static let h1Size: CGFloat = 16
+    static let h2Size: CGFloat = 15
+    static let h3Size: CGFloat = 14
+    static let listGutter: CGFloat = 20
+    static let quoteBar: CGFloat = 2
+    static let quotePad: CGFloat = 12
+    static let inlineCodeSize: CGFloat = 12
+    static let inlineCodePadV: CGFloat = 1
+    static let inlineCodePadH: CGFloat = 4
+    static let inlineCodeRadius: CGFloat = 4
+    static let fencePad: CGFloat = 10
+    static let fenceRadius: CGFloat = 6
+    static let fenceSize: CGFloat = 12
+    static let tableSize: CGFloat = 12
+    static let tableCellPadV: CGFloat = 4
+    static let tableCellPadH: CGFloat = 8
+    static let tableBorder: CGFloat = 1
+    static let tableBorderCollapse = true
+
+    static func bodyLineHeight(_ size: CGFloat = bodySize) -> CGFloat { size * lineHeight }
+
+    static func headingSize(_ level: Int) -> CGFloat {
+        switch level {
+        case 1: return h1Size
+        case 2: return h2Size
+        default: return h3Size
+        }
+    }
+
+    static func documentTopMargin(_ block: MdBlock) -> CGFloat {
+        switch block {
+        case .heading: return headingMarginTop
+        case .rule: return ruleMargin
+        default: return 0
+        }
+    }
+
+    static func documentBottomMargin(_ block: MdBlock) -> CGFloat {
+        switch block {
+        case .heading: return headingMarginBottom
+        case .rule: return ruleMargin
+        default: return blockGap
+        }
+    }
+
+    static func documentGap(_ prev: MdBlock?, _ next: MdBlock) -> CGFloat {
+        let top = documentTopMargin(next)
+        guard let prev else { return top }
+        return max(documentBottomMargin(prev), top)
+    }
+
+    static func documentGaps(_ blocks: [MdBlock]) -> [CGFloat] {
+        blocks.enumerated().map { i, block in
+            documentGap(i == 0 ? nil : blocks[i - 1], block)
+        }
+    }
+
+    struct TableColumnLayout {
+        let widths: [CGFloat]
+        let horizontalScroll: Bool
+    }
+
+    static func tableColumnLayout(preferredWidths: [CGFloat], minWidths: [CGFloat], available: CGFloat) -> TableColumnLayout {
+        precondition(preferredWidths.count == minWidths.count)
+        if preferredWidths.isEmpty { return TableColumnLayout(widths: [], horizontalScroll: false) }
+        let safeMin = zip(minWidths, preferredWidths).map { min, pref in
+            let p = max(pref, 0)
+            return min(max(min, 0), p)
+        }
+        let prefs = zip(preferredWidths, safeMin).map { max($0, $1) }
+        let sumPref = prefs.reduce(0, +)
+        let sumMin = safeMin.reduce(0, +)
+        if !available.isFinite || available <= 0 {
+            return TableColumnLayout(widths: prefs, horizontalScroll: false)
+        }
+        if sumPref <= available + 0.01 {
+            let each = max(available - sumPref, 0) / CGFloat(prefs.count)
+            return TableColumnLayout(widths: prefs.map { $0 + each }, horizontalScroll: false)
+        }
+        if sumMin <= available + 0.01 {
+            let shrink = sumPref - available
+            let flexible = zip(prefs, safeMin).map { $0 - $1 }.reduce(0, +)
+            if flexible <= 0.01 { return TableColumnLayout(widths: safeMin, horizontalScroll: false) }
+            let widths = zip(prefs, safeMin).map { pref, minW in
+                pref - shrink * ((pref - minW) / flexible)
+            }
+            return TableColumnLayout(widths: widths, horizontalScroll: false)
+        }
+        return TableColumnLayout(widths: prefs, horizontalScroll: true)
+    }
+
+    static func tableGridWidth(_ columnWidths: [CGFloat], border: CGFloat = tableBorder) -> CGFloat {
+        if columnWidths.isEmpty { return 0 }
+        return columnWidths.reduce(0, +) + border * CGFloat(columnWidths.count + 1)
+    }
+
+    static func tableContentAvailable(_ availableOuter: CGFloat, columnCount: Int, border: CGFloat = tableBorder) -> CGFloat {
+        if columnCount <= 0 { return max(availableOuter, 0) }
+        return max(availableOuter - border * CGFloat(columnCount + 1), 0)
+    }
+
+    static func plainText(_ spans: [MdInline]) -> String {
+        spans.map { span in
+            switch span {
+            case .text(let t), .code(let t), .bold(let t), .italic(let t): return t
+            case .link(let label, _): return label
+            }
+        }.joined()
     }
 
     static func renderArticle(_ blocks: [MdBlock]) -> String {
@@ -309,10 +426,18 @@ private struct BlockHeightKey: PreferenceKey {
 struct MarkdownBlockColumn: View {
     let blocks: [MdBlock]
     var onWorkspaceFile: ((String) -> Void)? = nil
+    var prevSibling: MdBlock? = nil
+    var isDocumentEnd: Bool = true
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
+                let prev = i == 0 ? prevSibling : blocks[i - 1]
+                let top = MarkdownBlocks.documentGap(prev, block)
+                let bottom = (i == blocks.count - 1 && isDocumentEnd) ? MarkdownBlocks.documentBottomMargin(block) : 0
                 MarkdownBlockView(block: block, onWorkspaceFile: onWorkspaceFile)
+                    .padding(.top, top)
+                    .padding(.bottom, bottom)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -359,7 +484,6 @@ struct MarkdownBlockView: View {
     let block: MdBlock
     var onWorkspaceFile: ((String) -> Void)? = nil
     @EnvironmentObject var appearance: Appearance
-    @Environment(\.hub) private var hub
 
     private var scale: CGFloat { MarkdownBlocks.mdScale(appearance.fontScale) }
     private var dark: Bool { appearance.theme != "light" }
@@ -374,40 +498,49 @@ struct MarkdownBlockView: View {
     var body: some View {
         switch block {
         case .paragraph(let spans):
-            MarkdownInlineText(spans: spans, size: 13 * scale, weight: .regular, color: fg, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
+            MarkdownInlineText(spans: spans, size: MarkdownBlocks.bodySize * scale, weight: .regular, color: fg, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
         case .heading(let level, let spans):
-            let size: CGFloat = level == 1 ? 16 : (level == 2 ? 15 : 14)
+            let size = MarkdownBlocks.headingSize(level) * scale
             let weight: Font.Weight = level <= 2 ? .semibold : .medium
-            MarkdownInlineText(spans: spans, size: size * scale, weight: weight, color: fg, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
+            MarkdownInlineText(spans: spans, size: size, weight: weight, color: fg, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
         case .quote(let spans):
-            HStack(alignment: .top, spacing: 12) {
-                Rectangle().fill(quote).frame(width: 2)
-                MarkdownInlineText(spans: spans, size: 13 * scale, weight: .regular, color: muted, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
-            }
+            MarkdownInlineText(spans: spans, size: MarkdownBlocks.bodySize * scale, weight: .regular, color: muted, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
+                .padding(.leading, MarkdownBlocks.quotePad)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(quote)
+                        .frame(width: MarkdownBlocks.quoteBar)
+                        .frame(maxHeight: .infinity)
+                }
         case .rule:
-            Divider().background(border).padding(.vertical, 4)
+            Divider().overlay(border)
         case .list(let ordered, let items):
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, spans in
                     HStack(alignment: .top, spacing: 0) {
                         Text(ordered ? "\(i + 1)." : "•")
-                            .font(.system(size: 13 * scale))
+                            .font(Font(markdownUIFont(size: MarkdownBlocks.bodySize * scale, weight: .regular)))
                             .foregroundStyle(fg)
-                            .frame(width: 20, alignment: .leading)
-                        MarkdownInlineText(spans: spans, size: 13 * scale, weight: .regular, color: fg, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
+                            .multilineTextAlignment(.trailing)
+                            .frame(minWidth: MarkdownBlocks.listGutter, alignment: .trailing)
+                            .padding(.trailing, 4)
+                            .lineSpacing(MarkdownBlocks.bodySize * scale * (MarkdownBlocks.lineHeight - 1))
+                        MarkdownInlineText(spans: spans, size: MarkdownBlocks.bodySize * scale, weight: .regular, color: fg, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
                     }
+                    .padding(.top, i == 0 ? 0 : 2)
                 }
             }
         case .codeFence(_, let code):
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(code)
-                    .font(.system(size: 12 * scale, design: .monospaced))
+                    .font(Font(markdownUIFont(size: MarkdownBlocks.fenceSize * scale, weight: .regular, mono: true)))
+                    .lineSpacing(MarkdownBlocks.fenceSize * scale * (MarkdownBlocks.lineHeight - 1))
                     .foregroundStyle(codeFg)
                     .fixedSize(horizontal: true, vertical: true)
-                    .padding(10)
+                    .padding(MarkdownBlocks.fencePad)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .background(codeBg)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(RoundedRectangle(cornerRadius: MarkdownBlocks.fenceRadius))
         case .table(let head, let body):
             NativeMarkdownTable(head: head, body: body, scale: scale, fg: fg, border: border, link: link, codeBg: codeBg, codeFg: codeFg, onWorkspaceFile: onWorkspaceFile)
         case .mermaid(let code):
@@ -426,6 +559,7 @@ struct MarkdownInlineText: View {
     let codeFg: Color
     let scale: CGFloat
     var onWorkspaceFile: ((String) -> Void)? = nil
+    var fillWidth: Bool = true
 
     var body: some View {
         Text(attributed)
@@ -436,44 +570,53 @@ struct MarkdownInlineText: View {
                 }
                 return .systemAction
             })
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: fillWidth ? .infinity : nil, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private var attributed: AttributedString {
         var out = AttributedString()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = MarkdownBlocks.bodyLineHeight(size)
+        paragraph.maximumLineHeight = MarkdownBlocks.bodyLineHeight(size)
+        // overflow-wrap: anywhere — break mid-token only when a long token would overflow.
+        paragraph.lineBreakMode = .byCharWrapping
+        paragraph.lineBreakStrategy = .standard
         for span in spans {
             var piece: AttributedString
             switch span {
             case .text(let t):
                 piece = AttributedString(t)
-                piece.font = .system(size: size, weight: weight)
+                piece.font = Font(markdownUIFont(size: size, weight: weight))
                 piece.foregroundColor = color
             case .bold(let t):
                 piece = AttributedString(t)
-                piece.font = .system(size: size, weight: .semibold)
+                piece.font = Font(markdownUIFont(size: size, weight: .semibold))
                 piece.foregroundColor = color
             case .italic(let t):
                 piece = AttributedString(t)
-                piece.font = .system(size: size, weight: weight).italic()
+                piece.font = Font(markdownUIFont(size: size, weight: weight, italic: true))
                 piece.foregroundColor = color
             case .code(let t):
-                piece = AttributedString(t)
-                piece.font = .system(size: 12 * scale, design: .monospaced)
-                piece.foregroundColor = codeFg
-                piece.backgroundColor = codeBg
+                piece = AttributedString(NSAttributedString(attachment: markdownCodeChip(text: t, scale: scale, codeBg: codeBg, codeFg: codeFg)))
             case .link(let label, let href):
                 piece = AttributedString(label)
-                piece.font = .system(size: size, weight: weight)
+                piece.font = Font(markdownUIFont(size: size, weight: weight))
                 piece.foregroundColor = link
                 if let url = URL(string: href) {
                     piece.link = url
                 }
             }
+            piece.merge(AttributeContainer([.paragraphStyle: paragraph]))
             out.append(piece)
         }
         return out
     }
+}
+
+private struct TableWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 struct NativeMarkdownTable: View {
@@ -486,31 +629,110 @@ struct NativeMarkdownTable: View {
     let codeBg: Color
     let codeFg: Color
     var onWorkspaceFile: ((String) -> Void)? = nil
+    @State private var available: CGFloat = 0
 
     var body: some View {
         let cols = max(head.count, body.map(\.count).max() ?? 0)
-        ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                tableRow(head, cols: cols, header: true)
-                ForEach(Array(body.enumerated()), id: \.offset) { _, row in
-                    tableRow(row, cols: cols, header: false)
-                }
+        let pad = MarkdownBlocks.tableCellPadH * 2
+        let fontSize = MarkdownBlocks.tableSize * scale
+        let preferred = (0..<cols).map { c in
+            let headW = c < head.count ? measure(MarkdownBlocks.plainText(head[c]), size: fontSize, bold: true) : 0
+            let bodyW = body.map { row in c < row.count ? measure(MarkdownBlocks.plainText(row[c]), size: fontSize, bold: false) : 0 }.max() ?? 0
+            return max(headW, bodyW) + pad
+        }
+        let minWidths = (0..<cols).map { c in
+            func longest(_ spans: [MdInline], bold: Bool) -> CGFloat {
+                let tokens = MarkdownBlocks.plainText(spans).split(whereSeparator: \.isWhitespace).map(String.init)
+                let parts = tokens.isEmpty ? [" "] : tokens
+                return parts.map { measure($0, size: fontSize, bold: bold) }.max() ?? 0
             }
+            let headMin = c < head.count ? longest(head[c], bold: true) : 0
+            let bodyMin = body.map { row in c < row.count ? longest(row[c], bold: false) : 0 }.max() ?? 0
+            return max(headMin, bodyMin, fontSize) + pad
+        }
+        let layout = MarkdownBlocks.tableColumnLayout(
+            preferredWidths: preferred,
+            minWidths: minWidths,
+            available: MarkdownBlocks.tableContentAvailable(available, columnCount: cols)
+        )
+        let gridWidth = MarkdownBlocks.tableGridWidth(layout.widths)
+        let grid = VStack(alignment: .leading, spacing: 0) {
+            gridRow(cells(head, cols: cols), widths: layout.widths, header: true)
+            ForEach(Array(body.enumerated()), id: \.offset) { _, row in
+                Rectangle().fill(border).frame(height: MarkdownBlocks.tableBorder)
+                gridRow(cells(row, cols: cols), widths: layout.widths, header: false)
+            }
+        }
+        .padding(MarkdownBlocks.tableBorder)
+        .overlay(Rectangle().stroke(border, lineWidth: MarkdownBlocks.tableBorder))
+        .frame(width: layout.horizontalScroll ? gridWidth : (available > 0 ? available : gridWidth), alignment: .leading)
+
+        Group {
+            if layout.horizontalScroll {
+                ScrollView(.horizontal, showsIndicators: true) { grid }
+            } else {
+                grid
+            }
+        }
+
+        .background(
+            GeometryReader { g in
+                Color.clear.preference(key: TableWidthKey.self, value: g.size.width)
+            }
+        )
+        .onPreferenceChange(TableWidthKey.self) { w in
+            if w > 0, abs(w - available) > 0.5 { available = w }
         }
     }
 
+    private func cells(_ row: [[MdInline]], cols: Int) -> [[MdInline]] {
+        (0..<cols).map { $0 < row.count ? row[$0] : [] }
+    }
+
+    private func measure(_ text: String, size: CGFloat, bold: Bool) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        let bounds = (text as NSString).boundingRect(
+            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: font.lineHeight),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        )
+        return ceil(bounds.width)
+    }
+
     @ViewBuilder
-    private func tableRow(_ row: [[MdInline]], cols: Int, header: Bool) -> some View {
+    private func gridRow(_ row: [[MdInline]], widths: [CGFloat], header: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            ForEach(0..<cols, id: \.self) { i in
-                let cell = i < row.count ? row[i] : []
-                MarkdownInlineText(spans: cell, size: 12 * scale, weight: header ? .semibold : .regular, color: fg, link: link, codeBg: codeBg, codeFg: codeFg, scale: scale, onWorkspaceFile: onWorkspaceFile)
-                    .frame(minWidth: 96, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .overlay(Rectangle().stroke(border, lineWidth: 1))
+            ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
+                if c > 0 {
+                    Rectangle().fill(border).frame(width: MarkdownBlocks.tableBorder)
+                }
+                MarkdownInlineText(
+                    spans: cell,
+                    size: MarkdownBlocks.tableSize * scale,
+                    weight: header ? .semibold : .regular,
+                    color: fg,
+                    link: link,
+                    codeBg: codeBg,
+                    codeFg: codeFg,
+                    scale: scale,
+                    onWorkspaceFile: onWorkspaceFile,
+                    fillWidth: false
+                )
+                .padding(.horizontal, MarkdownBlocks.tableCellPadH)
+                .padding(.vertical, MarkdownBlocks.tableCellPadV)
+                .frame(width: c < widths.count ? widths[c] : 0, alignment: .topLeading)
             }
         }
+    }
+}
+
+struct MarkdownDocumentView: View {
+    let text: String
+    var onWorkspaceFile: ((String) -> Void)? = nil
+
+    var body: some View {
+        MarkdownBlockColumn(blocks: MarkdownBlocks.parse(text), onWorkspaceFile: onWorkspaceFile)
     }
 }
 
@@ -535,19 +757,42 @@ struct MarkdownMermaidIsland: View {
     }
 }
 
-struct MarkdownDocumentView: View {
-    let text: String
-    var onWorkspaceFile: ((String) -> Void)? = nil
 
-    var body: some View {
-        let blocks = MarkdownBlocks.parse(text)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownBlocks.flowItems(blocks).enumerated()), id: \.offset) { _, part in
-                MarkdownBlockColumn(blocks: part.blocks, onWorkspaceFile: onWorkspaceFile)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+private func markdownUIFont(size: CGFloat, weight: Font.Weight, italic: Bool = false, mono: Bool = false) -> UIFont {
+    let uiWeight: UIFont.Weight
+    switch weight {
+    case .semibold: uiWeight = .semibold
+    case .medium: uiWeight = .medium
+    case .bold: uiWeight = .bold
+    default: uiWeight = .regular
     }
+    let base = mono
+        ? UIFont.monospacedSystemFont(ofSize: size, weight: uiWeight)
+        : UIFont.systemFont(ofSize: size, weight: uiWeight)
+    if italic, let desc = base.fontDescriptor.withSymbolicTraits(.traitItalic) {
+        return UIFont(descriptor: desc, size: size)
+    }
+    return base
+}
+
+private func markdownCodeChip(text: String, scale: CGFloat, codeBg: Color, codeFg: Color) -> NSTextAttachment {
+    let font = UIFont.monospacedSystemFont(ofSize: MarkdownBlocks.inlineCodeSize * scale, weight: .regular)
+    let padH = MarkdownBlocks.inlineCodePadH
+    let padV = MarkdownBlocks.inlineCodePadV
+    let textSize = (text as NSString).size(withAttributes: [.font: font])
+    let size = CGSize(width: ceil(textSize.width + padH * 2), height: ceil(textSize.height + padV * 2))
+    let image = UIGraphicsImageRenderer(size: size).image { _ in
+        UIColor(codeBg).setFill()
+        UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: MarkdownBlocks.inlineCodeRadius).fill()
+        (text as NSString).draw(
+            in: CGRect(x: padH, y: padV, width: textSize.width, height: textSize.height),
+            withAttributes: [.font: font, .foregroundColor: UIColor(codeFg)]
+        )
+    }
+    let attachment = NSTextAttachment()
+    attachment.image = image
+    attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+    return attachment
 }
 
 extension Color {
