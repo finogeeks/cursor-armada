@@ -54,16 +54,28 @@ fun markdownOverflows(contentHeight: Float, cap: Float): Boolean = contentHeight
 fun markdownInternalScroll(contentHeight: Float, layoutHeight: Float): Boolean =
     contentHeight > layoutHeight + 0.5f
 
+const val MARKDOWN_EXPAND_LABEL = "展开"
+
+const val MARKDOWN_COLLAPSE_LABEL = "收起"
+
+fun markdownToggleLabel(expanded: Boolean): String =
+    if (expanded) MARKDOWN_COLLAPSE_LABEL else MARKDOWN_EXPAND_LABEL
+
 fun detailPromptShownHeight(contentHeight: Float, cap: Float = DETAIL_PROMPT_MAX_HEIGHT): Float {
     return markdownShownHeight(contentHeight, expanded = false, collapsedCap = cap, minHeight = 24f)
 }
 
+/** 详情回复不折叠，只按安全视口封顶，超出部分在页内滚动。 */
 fun detailReplyShownHeight(
     contentHeight: Float,
-    expanded: Boolean = false,
-    cap: Float = DETAIL_PROMPT_MAX_HEIGHT,
     safeMax: Float = MARKDOWN_SAFE_MAX_HEIGHT,
-): Float = markdownShownHeight(contentHeight, expanded, cap, minHeight = 80f, safeMax = safeMax)
+): Float = markdownShownHeight(
+    contentHeight,
+    expanded = true,
+    collapsedCap = DETAIL_PROMPT_MAX_HEIGHT,
+    minHeight = 80f,
+    safeMax = safeMax,
+)
 
 fun archiveChipSelected(showingArchived: Boolean, columnSelected: Boolean): Boolean {
     return showingArchived.not() && columnSelected

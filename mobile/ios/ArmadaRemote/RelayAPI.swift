@@ -564,7 +564,7 @@ func detailCurrentRound(_ items: [ChatItemDTO]) -> [ChatItemDTO] {
 
 /// 详情页只展开思考折叠，不把整段对话搬进来。
 func detailProcessFolds(_ page: ChatPageDTO, pending: String) -> [ChatItemDTO] {
-    chatDisplayItems(page, pending: pending).filter { item in
+    detailCurrentRound(chatDisplayItems(page, pending: pending)).filter { item in
         item.kind == "process" && !(item.steps ?? []).isEmpty
     }
 }

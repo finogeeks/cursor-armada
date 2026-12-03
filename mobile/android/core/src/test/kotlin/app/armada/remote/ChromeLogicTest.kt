@@ -35,14 +35,22 @@ class ChromeLogicTest {
     }
 
     @Test
-    fun promptHeightCapsAt180AndReplyGrows() {
+    fun promptHeightCapsAt180AndReplyDoesNotFold() {
         assertEquals(24f, detailPromptShownHeight(10f))
         assertEquals(80f, detailPromptShownHeight(80f))
         assertEquals(180f, detailPromptShownHeight(400f))
         assertEquals(80f, detailReplyShownHeight(10f))
-        assertEquals(180f, detailReplyShownHeight(400f, expanded = false))
-        assertEquals(400f, detailReplyShownHeight(400f, expanded = true))
-        assertEquals(MARKDOWN_SAFE_MAX_HEIGHT, detailReplyShownHeight(8_000f, expanded = true))
+        assertEquals(400f, detailReplyShownHeight(400f))
+        assertEquals(MARKDOWN_SAFE_MAX_HEIGHT, detailReplyShownHeight(8_000f))
+        assertTrue(detailReplyShownHeight(400f) > DETAIL_PROMPT_MAX_HEIGHT)
+    }
+
+    @Test
+    fun markdownToggleLabelIsExpandNotShowMore() {
+        assertEquals("展开", markdownToggleLabel(false))
+        assertEquals("收起", markdownToggleLabel(true))
+        assertEquals(MARKDOWN_EXPAND_LABEL, markdownToggleLabel(false))
+        assertEquals(MARKDOWN_COLLAPSE_LABEL, markdownToggleLabel(true))
     }
 
     @Test

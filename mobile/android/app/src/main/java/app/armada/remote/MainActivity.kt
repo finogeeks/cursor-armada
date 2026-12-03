@@ -1229,7 +1229,7 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
     var run by remember { mutableStateOf(state.board.runs.find { it.runId == runId } ?: state.board.hidden.find { it.runId == runId }) }
     val clockNow = rememberTickingNow(run?.let { it.isLive && (it.endedAt ?: 0L) <= 0L } == true)
     var err by remember { mutableStateOf<String?>(null) }
-    var thread by remember(runId) { mutableStateOf<List<ChatItemDto>>(emptyList()) }
+    var processFolds by remember(runId) { mutableStateOf<List<ChatItemDto.Process>>(emptyList()) }
     var showFollow by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
@@ -1258,7 +1258,7 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
     suspend fun reloadThread() {
         try {
             val pending = run?.latestPromptBody.orEmpty()
-            thread = detailCurrentRound(chatDisplayItems(vm.api().chat(runId), pending))
+            processFolds = detailProcessFolds(vm.api().chat(runId), pending)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
         }
@@ -1426,12 +1426,9 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                 err?.let { DetailNotice(it) }
                 r.displayError?.let { DetailNotice(operatorMessage(it)) }
                 if (slot?.canDispatch == false && r.displayError != "CDP_NOT_READY") DetailNotice(operatorMessage("CDP_NOT_READY"))
-                if (thread.isNotEmpty()) {
-                    DetailThread(thread)
-                } else {
-                    if (r.latestPromptBody.isNotBlank()) DetailPromptCard("最近", r.latestPromptBody)
-                    DetailReplyBlock(detailVisibleReply(r.isLive, r.finalText), r.isLive, onOpenFile)
-                }
+                if (r.latestPromptBody.isNotBlank()) DetailPromptCard("最近", r.latestPromptBody)
+                processFolds.forEach { ProcessFold(it) }
+                DetailReplyBlock(detailVisibleReply(r.isLive, r.finalText), r.isLive, onOpenFile)
                 r.pendingAsk?.let { AskBlock(vm, runId, it) { runCatching { adopt(vm.api().run(runId)) } } }
                 if (r.heldOutbound.isNotEmpty()) {
                     Column(
@@ -1530,7 +1527,7 @@ fun DetailPromptCard(label: String, text: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
-            if (overflows) BarButton(if (expanded) "收起" else "展开", compact = true) { expanded = !expanded }
+            if (overflows) BarButton(markdownToggleLabel(expanded), compact = true) { expanded = !expanded }
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
@@ -1550,30 +1547,18 @@ fun DetailPromptCard(label: String, text: String) {
 @Composable
 fun DetailReplyBlock(text: String?, isLive: Boolean, onOpenFile: (String) -> Unit = {}) {
     var height by remember(text) { mutableFloatStateOf(80f) }
-    var expanded by remember(text) { mutableStateOf(false) }
     val safeMax = rememberMarkdownSafeMaxDp()
-    val overflows = markdownOverflows(height, DETAIL_PROMPT_MAX_HEIGHT)
-    val shown = detailReplyShownHeight(height, expanded, safeMax = safeMax)
-    val page = MaterialTheme.colorScheme.background
+    val shown = detailReplyShownHeight(height, safeMax = safeMax)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!text.isNullOrEmpty()) {
-            if (overflows) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.weight(1f))
-                    BarButton(if (expanded) "收起" else "展开", compact = true) { expanded = !expanded }
-                }
-            }
             Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
                 MarkdownFrame(
                     text,
                     heightDp = shown,
                     onHeight = { height = it },
                     onWorkspaceFile = onOpenFile,
-                    scrollable = expanded && markdownInternalScroll(height, shown),
+                    scrollable = markdownInternalScroll(height, shown),
                 )
-                Box(Modifier.align(Alignment.BottomCenter)) {
-                    MarkdownFade(page, overflows && !expanded)
-                }
             }
         } else {
             Text(if (isLive) "还没有终态正文" else "没有正文", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
@@ -1763,6 +1748,7 @@ private class MermaidBridge(private val web: WebView, private val holder: Markdo
     @JavascriptInterface
     fun done() {
         web.post {
+            web.evaluateJavascript(MarkdownHtml.viewportOverflowJs(holder.scrollable), null)
             web.evaluateJavascript(MarkdownHtml.MEASURE_JS) { raw ->
                 val h = raw?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
                 holder.onHeight(maxOf(h, 1f))
@@ -1821,6 +1807,7 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
                 }
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String?) {
+                        view.evaluateJavascript(MarkdownHtml.viewportOverflowJs(holder.scrollable), null)
                         view.evaluateJavascript(MarkdownHtml.MEASURE_JS) { raw ->
                             val h = raw?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
                             holder.onHeight(maxOf(h, 1f))
@@ -1855,9 +1842,11 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
             }
         },
         update = { web ->
-            web.isVerticalScrollBarEnabled = holder.scrollable
+            // Keep the Android view at the fixed viewport. Page scrolling happens in .md-viewport.
+            web.isVerticalScrollBarEnabled = false
             web.isNestedScrollingEnabled = holder.scrollable
             if (!holder.scrollable) web.scrollTo(0, 0)
+            web.evaluateJavascript(MarkdownHtml.viewportOverflowJs(holder.scrollable), null)
             val key = "$text|$fontScale|$theme"
             if (holder.lastKey != key) {
                 holder.lastKey = key
@@ -2030,7 +2019,7 @@ fun ChatTurnBubble(turn: ChatTurnDto) {
             }
             if (overflows) {
                 Text(
-                    if (expanded) "收起" else "显示更多",
+                    markdownToggleLabel(expanded),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

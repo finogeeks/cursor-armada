@@ -30,13 +30,15 @@ enum MarkdownHTML {
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
         <style>
         :root { color-scheme: \(dark ? "dark" : "light"); --md-scale: \(scale); }
-        html, body { margin: 0; padding: 0; height: auto; min-height: 0; }
+        html, body { margin: 0; padding: 0; height: 100%; max-height: 100%; overflow: hidden; }
         body {
           font: calc(13px * var(--md-scale))/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
           color: \(fg);
           word-wrap: break-word;
           overflow-wrap: anywhere;
         }
+        .md-viewport { height: 100%; max-height: 100%; overflow-x: hidden; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+        img, video, canvas { max-width: 100%; max-height: min(70vh, 720px); height: auto; }
         h1 { font-size: calc(16px * var(--md-scale)); font-weight: 600; margin: 12px 0 4px; color: \(heading); }
         h2 { font-size: calc(15px * var(--md-scale)); font-weight: 600; margin: 12px 0 4px; color: \(heading); }
         h3 { font-size: calc(14px * var(--md-scale)); font-weight: 500; margin: 12px 0 4px; color: \(heading); }
@@ -50,8 +52,9 @@ enum MarkdownHTML {
         a { color: \(link); text-decoration: none; }
         pre {
           margin: 0 0 8px; padding: 10px; border-radius: 6px;
-          background: \(codeBg); color: \(codeFg); overflow-x: auto; font-size: calc(12px * var(--md-scale));
+          background: \(codeBg); color: \(codeFg); overflow: auto; font-size: calc(12px * var(--md-scale));
           font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          max-width: 100%; max-height: min(70vh, 720px);
         }
         pre code { background: none; padding: 0; font-size: calc(12px * var(--md-scale)); }
         code {
@@ -61,11 +64,11 @@ enum MarkdownHTML {
         table { border-collapse: collapse; font-size: calc(12px * var(--md-scale)); margin: 0 0 8px; width: 100%; }
         th, td { border: 1px solid \(border); padding: 4px 8px; text-align: left; vertical-align: top; }
         th { font-weight: 600; }
-        .wrap { overflow-x: auto; margin: 0 0 8px; }
-        .mermaid { margin: 0 0 8px; overflow-x: auto; background: transparent; }
-        .mermaid svg { max-width: 100%; height: auto; }
+        .wrap { overflow: auto; margin: 0 0 8px; max-width: 100%; max-height: min(70vh, 720px); }
+        .mermaid { margin: 0 0 8px; overflow: auto; background: transparent; max-width: 100%; max-height: min(70vh, 720px); }
+        .mermaid svg { max-width: 100%; max-height: min(70vh, 720px); height: auto; }
         .mermaid .background { fill: transparent !important; }
-        </style></head><body>\(inner)\(mermaid ? Self.mermaidScripts : "")</body></html>
+        </style></head><body><div class="md-viewport">\(inner)</div>\(mermaid ? Self.mermaidScripts : "")</body></html>
         """
     }
 
@@ -355,7 +358,12 @@ enum MarkdownHeight {
     /// Trailing script/style (mermaid) have no box, so walk back to the last content block.
     /// Keep in sync with Android `MarkdownHtml.MEASURE_JS` and `mobile/markdown-measure.ts`.
     static let measureJavaScript =
-        "(function(){var b=document.body;if(!b||!b.lastElementChild)return 1;var last=b.lastElementChild;while(last&&(last.tagName==='SCRIPT'||last.tagName==='STYLE'))last=last.previousElementSibling;if(!last)return 1;var mb=parseFloat(getComputedStyle(last).marginBottom)||0;return Math.ceil(Math.max(last.getBoundingClientRect().bottom+mb-b.getBoundingClientRect().top,1));})()"
+        "(function(){var b=document.body;if(!b)return 1;var root=(b.querySelector&&b.querySelector('.md-viewport'))||b;if(!root.lastElementChild)return 1;var last=root.lastElementChild;while(last&&(last.tagName==='SCRIPT'||last.tagName==='STYLE'))last=last.previousElementSibling;if(!last)return 1;var mb=parseFloat(getComputedStyle(last).marginBottom)||0;var top=(root.getBoundingClientRect&&root.getBoundingClientRect().top)||0;return Math.ceil(Math.max(last.getBoundingClientRect().bottom+mb-top+(root.scrollTop||0),1));})()"
+
+    static func viewportOverflowJavaScript(scrollEnabled: Bool) -> String {
+        let mode = scrollEnabled ? "auto" : "hidden"
+        return "(function(){var v=document.querySelector('.md-viewport');if(!v)return;v.style.overflowY='\(mode)';if('\(mode)'==='hidden')v.scrollTop=0;})()"
+    }
 }
 
 final class MarkdownMeasuringWebView: WKWebView {
@@ -454,11 +462,14 @@ struct MarkdownWebView: UIViewRepresentable {
     func updateUIView(_ webView: MarkdownMeasuringWebView, context: Context) {
         context.coordinator.height = $height
         context.coordinator.onWorkspaceFile = onWorkspaceFile
-        webView.scrollView.isScrollEnabled = scrollEnabled
-        webView.scrollView.bounces = scrollEnabled
-        if !scrollEnabled && webView.scrollView.contentOffset.y != 0 {
+        // Document stays viewport-sized; scrolling happens inside .md-viewport, not by growing WKWebView.
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        if webView.scrollView.contentOffset.y != 0 {
             webView.scrollView.setContentOffset(.zero, animated: false)
         }
+        context.coordinator.scrollEnabled = scrollEnabled
+        webView.evaluateJavaScript(MarkdownHeight.viewportOverflowJavaScript(scrollEnabled: scrollEnabled), completionHandler: nil)
         let key = "\(text)|\(appearance.fontScale)|\(appearance.theme)"
         if context.coordinator.lastKey != key {
             context.coordinator.lastKey = key
@@ -472,9 +483,11 @@ struct MarkdownWebView: UIViewRepresentable {
         var pageReady = false
         var height: Binding<CGFloat> = .constant(120)
         var onWorkspaceFile: ((String) -> Void)?
+        var scrollEnabled = false
 
         func measureIfReady(_ webView: WKWebView) {
             guard pageReady, webView.bounds.width > 0 else { return }
+            webView.evaluateJavaScript(MarkdownHeight.viewportOverflowJavaScript(scrollEnabled: scrollEnabled), completionHandler: nil)
             webView.evaluateJavaScript(MarkdownHeight.measureJavaScript) { val, _ in
                 let h = CGFloat((val as? NSNumber)?.doubleValue ?? 0)
                 DispatchQueue.main.async {

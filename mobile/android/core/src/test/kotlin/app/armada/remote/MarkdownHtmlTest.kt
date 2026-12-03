@@ -49,6 +49,13 @@ class MarkdownHtmlTest {
         assertTrue(!MarkdownHtml.MEASURE_JS.contains("documentElement.scrollHeight"), MarkdownHtml.MEASURE_JS)
         assertTrue(MarkdownHtml.MEASURE_JS.contains("lastElementChild"), MarkdownHtml.MEASURE_JS)
         assertTrue(MarkdownHtml.MEASURE_JS.contains("Math.ceil"), MarkdownHtml.MEASURE_JS)
+        assertTrue(MarkdownHtml.MEASURE_JS.contains(".md-viewport"), MarkdownHtml.MEASURE_JS)
+        val page = MarkdownHtml.from("hello")
+        assertTrue(page.contains("class=\"md-viewport\""), page)
+        assertTrue(page.contains("height: 100%"), page)
+        assertTrue(page.contains("max-height: min(70vh, 720px)"), page)
+        assertTrue(MarkdownHtml.viewportOverflowJs(true).contains("auto"), MarkdownHtml.viewportOverflowJs(true))
+        assertTrue(MarkdownHtml.viewportOverflowJs(false).contains("hidden"), MarkdownHtml.viewportOverflowJs(false))
     }
 
     @Test

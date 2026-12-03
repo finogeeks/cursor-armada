@@ -292,8 +292,16 @@ func detailPromptShownHeight(_ contentHeight: CGFloat, cap: CGFloat = detailProm
     markdownShownHeight(contentHeight, expanded: false, collapsedCap: cap, minHeight: 24)
 }
 
-func detailReplyShownHeight(_ contentHeight: CGFloat, expanded: Bool = false, cap: CGFloat = detailPromptMaxHeight, safeMax: CGFloat = markdownSafeMaxHeightDefault) -> CGFloat {
-    markdownShownHeight(contentHeight, expanded: expanded, collapsedCap: cap, minHeight: 80, safeMax: safeMax)
+let markdownExpandLabel = "展开"
+let markdownCollapseLabel = "收起"
+
+func markdownToggleLabel(_ expanded: Bool) -> String {
+    expanded ? markdownCollapseLabel : markdownExpandLabel
+}
+
+/// 详情回复不折叠，只按安全视口封顶，超出部分在页内滚动。
+func detailReplyShownHeight(_ contentHeight: CGFloat, safeMax: CGFloat = markdownSafeMaxHeightDefault) -> CGFloat {
+    markdownShownHeight(contentHeight, expanded: true, collapsedCap: detailPromptMaxHeight, minHeight: 80, safeMax: safeMax)
 }
 
 /// 页内主操作。导航栏必须用系统 `Button`，塞进 `ToolbarItem` 会被 iOS 26 玻璃胶囊裁成「源发 / 查看已藏」。
@@ -1657,7 +1665,7 @@ struct DetailPromptCard: View {
                     .foregroundStyle(hub.mutedForeground)
                 Spacer(minLength: 8)
                 if overflows {
-                    VolumeButton(title: expanded ? "收起" : "展开", kind: .quiet, compact: true, expand: false) {
+                    VolumeButton(title: markdownToggleLabel(expanded), kind: .quiet, compact: true, expand: false) {
                         withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                     }
                 }
@@ -1686,38 +1694,24 @@ struct DetailReplyBlock: View {
     let isLive: Bool
     @Binding var height: CGFloat
     var onWorkspaceFile: ((String) -> Void)? = nil
-    @State private var expanded = false
-    @Environment(\.hub) private var hub
 
     private var safeMax: CGFloat { currentMarkdownSafeMaxHeight() }
-    private var overflows: Bool { markdownOverflows(height, cap: detailPromptMaxHeight) }
     private var shownHeight: CGFloat {
-        detailReplyShownHeight(height, expanded: expanded, safeMax: safeMax)
+        detailReplyShownHeight(height, safeMax: safeMax)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let text, !text.isEmpty {
-                if overflows {
-                    HStack {
-                        Spacer(minLength: 0)
-                        VolumeButton(title: expanded ? "收起" : "展开", kind: .quiet, compact: true, expand: false) {
-                            withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
-                        }
-                    }
-                }
                 MarkdownWebView(
                     text: text,
                     height: $height,
                     onWorkspaceFile: onWorkspaceFile,
-                    scrollEnabled: expanded && markdownInternalScroll(height, layoutHeight: shownHeight)
+                    scrollEnabled: markdownInternalScroll(height, layoutHeight: shownHeight)
                 )
                     .frame(height: shownHeight, alignment: .top)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .clipped()
-                    .overlay(alignment: .bottom) {
-                        MarkdownFade(color: hub.background, visible: overflows && !expanded)
-                    }
             } else if isLive {
                 Text("还没有终态正文").font(.subheadline).foregroundStyle(.secondary)
             } else {
@@ -1725,7 +1719,6 @@ struct DetailReplyBlock: View {
             }
         }
         .padding(.top, 4)
-        .onChange(of: text) { _, _ in expanded = false }
     }
 }
 
@@ -1781,7 +1774,7 @@ struct RunDetailView: View {
     @State private var copied = false
     @State private var filePath: String?
     @State private var showChat = false
-    @State private var thread: [ChatItemDTO] = []
+    @State private var processFolds: [ChatItemDTO] = []
     @State private var showBackToTop = false
     @State private var detailViewport: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
@@ -1830,18 +1823,17 @@ struct RunDetailView: View {
                     if slot?.canDispatch == false, run.displayError != "CDP_NOT_READY" {
                         DetailNotice(text: RelayAPIError.operatorMessage("CDP_NOT_READY"))
                     }
-                    if thread.isEmpty {
-                        if !run.latestPromptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            DetailPromptCard(
-                                label: "最近",
-                                text: run.latestPromptBody,
-                                contentHeight: $promptHeight
-                            )
-                        }
-                        DetailReplyBlock(text: detailVisibleReply(isLive: run.isLive, finalText: run.finalText), isLive: run.isLive, height: $mdHeight, onWorkspaceFile: { filePath = $0 })
-                    } else {
-                        DetailThreadBlock(items: thread)
+                    if !run.latestPromptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        DetailPromptCard(
+                            label: "最近",
+                            text: run.latestPromptBody,
+                            contentHeight: $promptHeight
+                        )
                     }
+                    ForEach(Array(processFolds.enumerated()), id: \.offset) { _, item in
+                        ProcessFoldRow(label: item.label ?? "思考过程", steps: item.steps ?? [])
+                    }
+                    DetailReplyBlock(text: detailVisibleReply(isLive: run.isLive, finalText: run.finalText), isLive: run.isLive, height: $mdHeight, onWorkspaceFile: { filePath = $0 })
                     if let ask = run.pendingAsk {
                         AskView(runId: runId, ask: ask) { await reload() }
                     }
@@ -2158,7 +2150,7 @@ struct RunDetailView: View {
         do {
             let page = try await session.api().chat(runId: runId)
             let pending = (run ?? streamed)?.latestPromptBody ?? ""
-            thread = detailCurrentRound(chatDisplayItems(page, pending: pending))
+            processFolds = detailProcessFolds(page, pending: pending)
         } catch {
             if isCancelledRequest(error) { return }
         }
@@ -2214,7 +2206,7 @@ struct ChatTurnBubble: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                 } label: {
-                    Text(expanded ? "收起" : "显示更多")
+                    Text(markdownToggleLabel(expanded))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(hub.mutedForeground)
                 }
