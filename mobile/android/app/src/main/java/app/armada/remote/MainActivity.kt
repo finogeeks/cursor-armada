@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -78,6 +79,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1378,8 +1380,10 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
             }
         },
     ) { pad ->
-        val detailScroll = rememberScrollState()
-        val showBackToTop = detailScroll.viewportSize > 0 && detailScroll.value > detailScroll.viewportSize
+        val detailListState = rememberLazyListState()
+        val showBackToTop = detailListState.firstVisibleItemIndex > 0 || detailListState.firstVisibleItemScrollOffset > 0
+        var promptExpanded by remember(run?.latestPromptBody) { mutableStateOf(false) }
+        var promptHeight by remember(run?.latestPromptBody) { mutableFloatStateOf(40f) }
         Box(Modifier.padding(pad).fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -1395,11 +1399,12 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
             },
             modifier = Modifier.fillMaxSize(),
         ) {
-        Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(16.dp), state = detailListState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val r = run
             if (r == null) {
-                err?.let { DetailNotice(it) } ?: CircularProgressIndicator()
+                item { err?.let { DetailNotice(it) } ?: CircularProgressIndicator() }
             } else {
+                item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         taskStatusLine(r),
@@ -1427,10 +1432,25 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                 err?.let { DetailNotice(it) }
                 r.displayError?.let { DetailNotice(operatorMessage(it)) }
                 if (slot?.canDispatch == false && r.displayError != "CDP_NOT_READY") DetailNotice(operatorMessage("CDP_NOT_READY"))
-                if (r.latestPromptBody.isNotBlank()) DetailPromptCard("最近", r.latestPromptBody)
-                processFolds.forEach { ProcessFold(it) }
-                DetailReplyBlock(detailVisibleReply(r.isLive, r.finalText), r.isLive, onOpenFile)
-                r.pendingAsk?.let { AskBlock(vm, runId, it) { runCatching { adopt(vm.api().run(runId)) } } }
+                }
+                if (r.latestPromptBody.isNotBlank()) {
+                    detailPromptItems(
+                        label = "最近",
+                        text = r.latestPromptBody,
+                        expanded = promptExpanded,
+                        contentHeight = promptHeight,
+                        onToggle = { promptExpanded = !promptExpanded },
+                        onContentHeight = { promptHeight = it },
+                    )
+                }
+                processFolds.forEachIndexed { i, fold ->
+                    item(key = "fold-$i") { ProcessFold(fold) }
+                }
+                detailReplyItems(detailVisibleReply(r.isLive, r.finalText), r.isLive, onOpenFile)
+                r.pendingAsk?.let { ask ->
+                    item(key = "ask-$runId") { AskBlock(vm, runId, ask) { runCatching { adopt(vm.api().run(runId)) } } }
+                }
+                item {
                 if (r.heldOutbound.isNotEmpty()) {
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)).padding(12.dp),
@@ -1465,6 +1485,7 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                         })
                     }
                 }
+                }
             }
         }
         }
@@ -1475,7 +1496,7 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
         ) {
             BackToTopButton {
-                scope.launch { detailScroll.animateScrollTo(0) }
+                scope.launch { detailListState.animateScrollToItem(0) }
             }
         }
         }
@@ -1518,9 +1539,9 @@ fun MarkdownFade(color: Color, visible: Boolean) {
 fun DetailPromptCard(label: String, text: String) {
     var contentH by remember(text) { mutableFloatStateOf(40f) }
     var expanded by remember(text) { mutableStateOf(false) }
-    val safeMax = rememberMarkdownSafeMaxDp()
     val overflows = markdownOverflows(contentH, DETAIL_PROMPT_MAX_HEIGHT)
-    val shown = markdownShownHeight(contentH, expanded, DETAIL_PROMPT_MAX_HEIGHT, minHeight = 24f, safeMax = safeMax)
+    val collapsed = overflows && !expanded
+    val blocks = remember(text) { MarkdownBlocks.parse(text) }
     val bubble = LocalIosPalette.current.secondary
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bubble).padding(12.dp),
@@ -1531,36 +1552,19 @@ fun DetailPromptCard(label: String, text: String) {
             if (overflows) BarButton(markdownToggleLabel(expanded), compact = true) { expanded = !expanded }
         }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
-            MarkdownFrame(
-                text,
-                heightDp = shown,
-                onHeight = { contentH = it },
-                scrollable = expanded && markdownInternalScroll(contentH, shown),
-            )
-            Box(Modifier.align(Alignment.BottomCenter)) {
-                MarkdownFade(bubble, overflows && !expanded)
-            }
+        if (collapsed) {
+            CollapsedMarkdownGroup(blocks, fadeColor = bubble, onContentHeight = { contentH = it })
+        } else {
+            MeasuredMarkdownColumn(blocks, null) { contentH = it }
         }
     }
 }
 
 @Composable
 fun DetailReplyBlock(text: String?, isLive: Boolean, onOpenFile: (String) -> Unit = {}) {
-    var height by remember(text) { mutableFloatStateOf(80f) }
-    val safeMax = rememberMarkdownSafeMaxDp()
-    val shown = detailReplyShownHeight(height, safeMax = safeMax)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!text.isNullOrEmpty()) {
-            Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
-                MarkdownFrame(
-                    text,
-                    heightDp = shown,
-                    onHeight = { height = it },
-                    onWorkspaceFile = onOpenFile,
-                    scrollable = markdownInternalScroll(height, shown),
-                )
-            }
+            MarkdownDocument(text, onWorkspaceFile = onOpenFile)
         } else {
             Text(if (isLive) "还没有终态正文" else "没有正文", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         }
@@ -1595,7 +1599,16 @@ fun AskBlock(vm: SessionVm, runId: String, ask: PendingAskDto, onDone: suspend (
                 Text("计划", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Text(ask.questions.firstOrNull()?.prompt.orEmpty())
                 val overview = ask.questions.firstOrNull()?.options?.firstOrNull()?.text
-                if (!overview.isNullOrEmpty() && overview != "Build") MarkdownFrame(overview)
+                if (!overview.isNullOrEmpty() && overview != "Build") {
+                    val overviewBlocks = remember(overview) { MarkdownBlocks.parse(overview) }
+                    if (MarkdownBlocks.needsLift(overviewBlocks)) {
+                        MarkdownBlocks.flowItems(overviewBlocks).forEach { part ->
+                            MarkdownBlockColumn(part.blocks)
+                        }
+                    } else {
+                        MarkdownBlockColumn(overviewBlocks)
+                    }
+                }
                 err?.let { Text(it, color = StatusRed) }
                 if (canContinue) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -1745,7 +1758,7 @@ fun AskBlock(vm: SessionVm, runId: String, ask: PendingAskDto, onDone: suspend (
     }
 }
 
-private class MermaidBridge(private val web: WebView, private val holder: MarkdownHolder) {
+internal class MermaidBridge(private val web: WebView, private val holder: MarkdownHolder) {
     @JavascriptInterface
     fun done() {
         web.post {
@@ -1758,7 +1771,7 @@ private class MermaidBridge(private val web: WebView, private val holder: Markdo
     }
 }
 
-private class MarkdownHolder {
+internal class MarkdownHolder {
     var lastKey = ""
     var onHeight: (Float) -> Unit = {}
     var onWorkspaceFile: ((String) -> Unit)? = null
@@ -1766,102 +1779,6 @@ private class MarkdownHolder {
     var viewportPx = 0
 }
 
-@Composable
-fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> Unit)? = null, onWorkspaceFile: ((String) -> Unit)? = null, scrollable: Boolean = false) {
-    val fontScale = LocalFontScale.current
-    val theme = LocalAppTheme.current
-    val safeMax = rememberMarkdownSafeMaxDp()
-    var measured by remember(text, fontScale, theme) { mutableFloatStateOf(heightDp ?: 80f) }
-    val holder = remember { MarkdownHolder() }
-    holder.onHeight = { h ->
-        measured = h
-        onHeight?.invoke(h)
-    }
-    holder.onWorkspaceFile = onWorkspaceFile
-    val requested = heightDp ?: maxOf(measured, 80f)
-    val shown = minOf(requested, safeMax)
-    val viewportPx = with(LocalDensity.current) { shown.dp.roundToPx() }
-    holder.scrollable = scrollable || (heightDp == null && markdownInternalScroll(measured, shown))
-    holder.viewportPx = viewportPx
-    AndroidView(
-        factory = { c ->
-            WebView(c).apply {
-                settings.javaScriptEnabled = true
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                isNestedScrollingEnabled = false
-                overScrollMode = View.OVER_SCROLL_NEVER
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                addJavascriptInterface(MermaidBridge(this, holder), "ArmadaMermaid")
-                setOnTouchListener { v, event ->
-                    if (holder.scrollable) {
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                                v.parent?.requestDisallowInterceptTouchEvent(true)
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                                v.parent?.requestDisallowInterceptTouchEvent(false)
-                        }
-                        false
-                    } else {
-                        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-                            v.parent?.requestDisallowInterceptTouchEvent(false)
-                        }
-                        event.actionMasked == MotionEvent.ACTION_MOVE
-                    }
-                }
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String?) {
-                        view.evaluateJavascript(MarkdownHtml.viewportSizeJs(holder.viewportPx, holder.scrollable), null)
-                        view.evaluateJavascript(MarkdownHtml.MEASURE_JS) { raw ->
-                            val h = raw?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
-                            holder.onHeight(maxOf(h, 1f))
-                        }
-                    }
-                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                        val uri = request.url
-                        if (uri.host != "armada.local") return null
-                        val name = uri.lastPathSegment ?: return null
-                        if (name != "mermaid.min.js" && name != "mermaid-boot.js") return null
-                        return try {
-                            WebResourceResponse("application/javascript", "UTF-8", view.context.assets.open(name))
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        val uri = request.url
-                        val path = WorkspaceFile.pathFromHref(uri.toString())
-                        if (path != null) {
-                            holder.onWorkspaceFile?.invoke(path)
-                            return true
-                        }
-                        val scheme = uri.scheme ?: return false
-                        if (scheme == "http" || scheme == "https") {
-                            runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                            return true
-                        }
-                        return false
-                    }
-                }
-            }
-        },
-        update = { web ->
-            // Keep the Android view at the fixed viewport. Page scrolling happens in .md-viewport.
-            web.isVerticalScrollBarEnabled = false
-            web.isNestedScrollingEnabled = holder.scrollable
-            if (!holder.scrollable) web.scrollTo(0, 0)
-            web.evaluateJavascript(MarkdownHtml.viewportSizeJs(holder.viewportPx, holder.scrollable), null)
-            val key = "$text|$fontScale|$theme"
-            if (holder.lastKey != key) {
-                holder.lastKey = key
-                val html = MarkdownHtml.from(text, fontScale, theme, viewportPx.takeIf { it > 0 })
-                val base = if (html.contains("mermaid-boot.js")) "https://armada.local/" else null
-                web.loadDataWithBaseURL(base, html, "text/html", "utf-8", null)
-            }
-        },
-        modifier = Modifier.fillMaxWidth().height(shown.dp).clipToBounds(),
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1912,9 +1829,11 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-        } else LazyColumn(
+        } else {
+        val expandedTurns = remember { mutableStateMapOf<String, Boolean>() }
+        val turnHeights = remember { mutableStateMapOf<String, Float>() }
+        LazyColumn(
             Modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             err?.let { item { Text(it, color = StatusRed) } }
             if (rows.isNullOrEmpty() && err == null) {
@@ -1928,18 +1847,9 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
                     )
                 }
             } else {
-                itemsIndexed(rows.orEmpty(), key = { index, item ->
-                    when (item) {
-                        is ChatItemDto.Line -> "line-${item.role}-$index"
-                        is ChatItemDto.Process -> "process-${item.label}-$index"
-                    }
-                }) { _, item ->
-                    when (item) {
-                        is ChatItemDto.Line -> ChatTurnBubble(ChatTurnDto(item.role, item.text))
-                        is ChatItemDto.Process -> ProcessFold(item)
-                    }
-                }
+                chatHistoryMarkdownRows(rows.orEmpty(), expandedTurns, turnHeights)
             }
+        }
         }
         }
     }
@@ -1995,53 +1905,28 @@ fun ProcessFold(item: ChatItemDto.Process) {
 }
 
 @Composable
-fun ChatTurnBubble(turn: ChatTurnDto) {
-    val user = turn.role == "user"
-    var height by remember(turn.text) { mutableFloatStateOf(24f) }
+fun ChatTurnBubble(turn: ChatTurnDto, onWorkspaceFile: ((String) -> Unit)? = null) {
+    var contentH by remember(turn.text) { mutableFloatStateOf(24f) }
     var expanded by remember(turn.text) { mutableStateOf(false) }
-    val safeMax = rememberMarkdownSafeMaxDp()
-    val overflows = markdownOverflows(height, CHAT_TURN_MAX_HEIGHT)
-    val shown = markdownShownHeight(height, expanded, CHAT_TURN_MAX_HEIGHT, minHeight = 24f, safeMax = safeMax)
-    val bubble = LocalIosPalette.current.secondary
-    val fade = if (user) bubble else MaterialTheme.colorScheme.background
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
-        Column(
-            Modifier
-                .fillMaxWidth(if (user) 0.78f else 1f)
-                .then(
-                    if (user) {
-                        Modifier.clip(RoundedCornerShape(16.dp)).background(bubble).padding(horizontal = 14.dp, vertical = 8.dp)
-                    } else {
-                        Modifier
-                    },
-                ),
-            horizontalAlignment = if (user) Alignment.End else Alignment.Start,
-        ) {
-            Box(Modifier.fillMaxWidth().height(shown.dp).clipToBounds()) {
-                MarkdownFrame(
-                    turn.text,
-                    heightDp = shown,
-                    onHeight = { height = it },
-                    scrollable = expanded && markdownInternalScroll(height, shown),
-                )
-                Box(Modifier.align(Alignment.BottomCenter)) {
-                    MarkdownFade(fade, overflows && !expanded)
-                }
-            }
-            if (overflows) {
-                Text(
-                    markdownToggleLabel(expanded),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clickable { expanded = !expanded }
-                        .padding(top = 6.dp),
-                )
-            }
+    val overflows = markdownOverflows(contentH, CHAT_TURN_MAX_HEIGHT)
+    val collapsed = overflows && !expanded
+    val blocks = remember(turn.text) { MarkdownBlocks.parse(turn.text) }
+    val user = turn.role == "user"
+    ChatTurnShell(user = user, first = true, last = true) {
+        if (collapsed) {
+            CollapsedMarkdownGroup(
+                blocks,
+                onWorkspaceFile = onWorkspaceFile,
+                fadeColor = if (user) LocalIosPalette.current.secondary else MaterialTheme.colorScheme.background,
+                onContentHeight = { contentH = it },
+            )
+        } else {
+            MeasuredMarkdownColumn(blocks, onWorkspaceFile) { contentH = it }
         }
+        if (overflows) MarkdownToggle(expanded) { expanded = !expanded }
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2074,13 +1959,13 @@ fun WorkspaceFileScreen(
             }
         },
     ) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState())) {
-            err?.let { Text(it, color = StatusRed) }
+        LazyColumn(Modifier.padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            err?.let { item { Text(it, color = StatusRed) } }
             val body = file
-            if (body == null && err == null) CircularProgressIndicator()
+            if (body == null && err == null) item { CircularProgressIndicator() }
             else if (body != null) {
-                if (markdown) MarkdownFrame(body.text, onWorkspaceFile = onOpenFile)
-                else Text(body.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                if (markdown) workspaceMarkdownItems(body.text, onOpenFile)
+                else item { Text(body.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
             }
         }
     }

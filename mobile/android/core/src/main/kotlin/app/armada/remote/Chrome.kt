@@ -27,7 +27,7 @@ const val DETAIL_PROMPT_MAX_HEIGHT = 180f
 
 const val CHAT_TURN_MAX_HEIGHT = 180f
 
-/** 展开后的布局上限，避免超长 WebView 撑爆显存。实际还会按屏幕和像素密度再压一截。 */
+/** Mermaid island cap (and leftover WebView budget). Native article blocks are not capped by this. */
 const val MARKDOWN_SAFE_MAX_HEIGHT = 1200f
 
 const val MARKDOWN_TEXTURE_BUDGET_PX = 4096f * 0.7f
@@ -65,17 +65,20 @@ fun detailPromptShownHeight(contentHeight: Float, cap: Float = DETAIL_PROMPT_MAX
     return markdownShownHeight(contentHeight, expanded = false, collapsedCap = cap, minHeight = 24f)
 }
 
-/** 详情回复不折叠，只按安全视口封顶，超出部分在页内滚动。 */
+/**
+ * 详情回复不折叠，高度跟随内容，与父级列表一起滚动。
+ * [safeMax] is ignored: the article must not use a nested safe-max viewport.
+ * Mermaid islands cap themselves via [MarkdownBlocks.mermaidIslandHeight].
+ */
 fun detailReplyShownHeight(
     contentHeight: Float,
     safeMax: Float = MARKDOWN_SAFE_MAX_HEIGHT,
-): Float = markdownShownHeight(
-    contentHeight,
-    expanded = true,
-    collapsedCap = DETAIL_PROMPT_MAX_HEIGHT,
-    minHeight = 80f,
-    safeMax = safeMax,
-)
+): Float {
+    // Intentionally unused: kept so existing call sites still compile.
+    @Suppress("UNUSED_PARAMETER")
+    val ignored = safeMax
+    return maxOf(contentHeight, 80f)
+}
 
 fun archiveChipSelected(showingArchived: Boolean, columnSelected: Boolean): Boolean {
     return showingArchived.not() && columnSelected

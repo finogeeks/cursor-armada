@@ -41,7 +41,7 @@ class ChromeLogicTest {
         assertEquals(180f, detailPromptShownHeight(400f))
         assertEquals(80f, detailReplyShownHeight(10f))
         assertEquals(400f, detailReplyShownHeight(400f))
-        assertEquals(MARKDOWN_SAFE_MAX_HEIGHT, detailReplyShownHeight(8_000f))
+        assertEquals(8_000f, detailReplyShownHeight(8_000f))
         assertTrue(detailReplyShownHeight(400f) > DETAIL_PROMPT_MAX_HEIGHT)
     }
 
