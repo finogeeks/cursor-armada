@@ -18,9 +18,9 @@ import { beginComposerCreateNew } from "./commandSubmit";
 import { readCursorModelCatalog } from "./cursorModels";
 import { createMacKeySender, macOpenCursorWorkspaceArgs, macTargetWindowHasFocus, type MacKeyDeps } from "./macComposerKeys";
 import { followupWindowTitle } from "./cdpPage";
-import { claimWorkbenchForThisWindow, evaluateInWorkbench, focusWorkbenchWindow, insertTextInWorkbench, pasteInWorkbench, setWorkbenchEvalLog } from "./workbenchEval";
+import { claimWorkbenchForThisWindow, electronPageCount, evaluateInWorkbench, focusWorkbenchWindow, insertTextInWorkbench, pasteInWorkbench, setWorkbenchEvalLog } from "./workbenchEval";
 import { submitAskOnPage } from "./askPage";
-import { canFallbackToOsKeys, submitOpenedComposerInWorkbench, withWorkbenchThenKeys } from "./workbenchComposer";
+import { canFallbackToOsKeys, reasonAfterEmptyElectronKeys, submitOpenedComposerInWorkbench, withWorkbenchThenKeys } from "./workbenchComposer";
 import { createOsClipboardWriter } from "./osClipboard";
 import { createWinKeySender } from "./winComposerKeys";
 import { retireWinResident } from "./winResident";
@@ -547,10 +547,22 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       };
       try {
-        return await withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys, () => canFallbackToOsKeys({
-          raise: () => focusWorkbenchWindow(windowId, target.workspaceFolder),
-          osHasFocus: async () => process.platform !== "darwin" || macTargetWindowHasFocus(target.workspaceFolder ?? ""),
-        }));
+        const pages = electronPageCount();
+        if (pages === 0) log("followup electron pages empty; open workspace then keys");
+        const submitted = await withWorkbenchThenKeys(
+          pages === 0 ? async () => ({ ok: false, reason: "WORKBENCH_UNAVAILABLE" }) : runInProcess,
+          runKeys,
+          desktopKeys,
+          () => canFallbackToOsKeys({
+            raise: () => focusWorkbenchWindow(windowId, target.workspaceFolder),
+            osHasFocus: async () => process.platform !== "darwin" || macTargetWindowHasFocus(target.workspaceFolder ?? ""),
+            electronPages: pages,
+          }),
+        );
+        if (pages === 0 && submitted.reason) {
+          return { ok: submitted.ok, reason: reasonAfterEmptyElectronKeys(submitted.reason) };
+        }
+        return submitted;
       } finally {
         await writer.close();
       }
@@ -625,10 +637,23 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       };
       // Created Plan Build 没有可靠的系统按键路径，认不出工作台就失败上报。
-      return withWorkbenchThenKeys(runInProcess, runKeys, desktopKeys && args.kind !== "plan", () => canFallbackToOsKeys({
+      const pages = electronPageCount();
+      const allowKeys = desktopKeys && args.kind !== "plan";
+      if (pages === 0 && allowKeys) log("ask electron pages empty; open workspace then keys");
+      const submitted = await withWorkbenchThenKeys(
+        pages === 0 ? async () => ({ ok: false, reason: "WORKBENCH_UNAVAILABLE" }) : runInProcess,
+        runKeys,
+        allowKeys,
+        () => canFallbackToOsKeys({
           raise: () => focusWorkbenchWindow(windowId, target.workspaceFolder),
           osHasFocus: async () => process.platform !== "darwin" || macTargetWindowHasFocus(target.workspaceFolder ?? ""),
-        }));
+          electronPages: pages,
+        }),
+      );
+      if (pages === 0 && submitted.reason) {
+        return { ok: submitted.ok, reason: reasonAfterEmptyElectronKeys(submitted.reason) };
+      }
+      return submitted;
     },
     bindKnown: ({ runId, conversationId, workspaceRoot }) => {
       const run = pendingRuns.find((r) => r.runId === runId);

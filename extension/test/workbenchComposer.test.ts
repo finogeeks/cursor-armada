@@ -3,6 +3,7 @@ import {
   clickPlanBuildInWorkbench,
   submitOpenedComposerInWorkbench,
   canFallbackToOsKeys,
+  reasonAfterEmptyElectronKeys,
   withWorkbenchThenKeys,
 } from "../src/workbenchComposer";
 import { COMPOSER_OPEN } from "../src/commandSubmit";
@@ -193,6 +194,24 @@ describe("canFallbackToOsKeys", () => {
       raise: async () => { throw new Error("boom"); },
       osHasFocus: async () => true,
     })).toBe(false);
+  });
+
+  test("empty electron page list allows the key path without raising a BrowserWindow", async () => {
+    let raised = 0;
+    expect(await canFallbackToOsKeys({
+      raise: async () => { raised += 1; return false; },
+      osHasFocus: async () => false,
+      electronPages: 0,
+    })).toBe(true);
+    expect(raised).toBe(0);
+  });
+});
+
+describe("reasonAfterEmptyElectronKeys", () => {
+  test("keeps a lock-screen focus miss as WORKBENCH_UNAVAILABLE", () => {
+    expect(reasonAfterEmptyElectronKeys("FOCUS_LOST")).toBe("WORKBENCH_UNAVAILABLE");
+    expect(reasonAfterEmptyElectronKeys("CANCELLED")).toBe("CANCELLED");
+    expect(reasonAfterEmptyElectronKeys(undefined)).toBeUndefined();
   });
 });
 

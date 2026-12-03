@@ -280,6 +280,11 @@ function allPages(): WorkbenchPage[] {
   return listElectronPages(loadElectron()) as WorkbenchPage[];
 }
 
+/** 扩展宿主此刻看得到的 Electron 页面数。生产 Cursor 里这份表经常是 0。 */
+export function electronPageCount(): number {
+  return allPages().length;
+}
+
 /**
  * 在本窗口的工作台页面里执行表达式。扩展宿主没有 DOM，借 Electron 的页面句柄。
  * 没有页面句柄时失败，调用方不得改走调试口。
@@ -565,8 +570,15 @@ export async function claimWorkbenchForThisWindow(
   const id = windowId.trim();
   const log = deps.log ?? workbenchLog;
   if (!id) return false;
-  const workbench = allWorkbenchPages();
-  log(`workbench claim start windowId=${id} workbench=${workbench.length} all=${allPages().length} windows=${electronWindowCount(loadElectron())}`);
+  const listed = allPages();
+  const workbench = listed.filter((page) => {
+    try { return isWorkbenchUrl(page.getURL()); } catch { return false; }
+  });
+  log(`workbench claim start windowId=${id} workbench=${workbench.length} all=${listed.length} windows=${electronWindowCount(loadElectron())}`);
+  if (listed.length === 0) {
+    log("workbench claim skipped; electron page list empty");
+    return false;
+  }
   if (await ensureWorkbenchStamp(id)) {
     log("workbench claim already stamped");
     return true;

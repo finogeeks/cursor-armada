@@ -1,3 +1,13 @@
+## 2026-12-03 — 扩展 0.4.101 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
+
+### 修复
+
+- 扩展宿主看不到 Electron 页面时，开屏续聊和问询改为打开本窗工作区文件，系统焦点对上之后再按键。对不上就停，仍报 `WORKBENCH_UNAVAILABLE`。页面表为空时不再空等盖章。工作台页能列出来时仍先在进程内写入。
+
+### 操作员注意
+
+扩展装 **0.4.101**。中台须是含 `REQUIRED_EXTENSION_VERSION=0.4.101` 的包装 hub，覆盖后 Reload。桌面仍是 **0.1.0**。iOS 仍是 TestFlight **56**。Android 仍是 **0.1.27**（versionCode 28）。中转不用升。锁屏下系统焦点为空，绑定续聊仍会 `WORKBENCH_UNAVAILABLE`。
+
 ## 2026-12-03 — 扩展 0.4.98 · iOS TF 56 · Android 0.1.27 · 桌面 0.1.0
 
 ### 修复

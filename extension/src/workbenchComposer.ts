@@ -128,13 +128,24 @@ export async function clickPlanBuildInWorkbench(
 export async function canFallbackToOsKeys(opts: {
   raise: () => Promise<boolean>;
   osHasFocus: () => Promise<boolean>;
+  /**
+   * 扩展宿主看不到 Electron 页面时，举窗不靠 BrowserWindow。
+   * 返回 true，让按键路径自己打开工作区文件并核对系统焦点；对不上由调用方改报 WORKBENCH_UNAVAILABLE。
+   */
+  electronPages?: number;
 }): Promise<boolean> {
+  if (opts.electronPages === 0) return true;
   try {
     if (!(await opts.raise())) return false;
     return await opts.osHasFocus();
   } catch {
     return false;
   }
+}
+
+/** 空页面表走上按键路径后，焦点对不上仍报工作台不可用，不改写成 FOCUS_LOST。 */
+export function reasonAfterEmptyElectronKeys(reason: string | undefined): string | undefined {
+  return reason === "FOCUS_LOST" ? "WORKBENCH_UNAVAILABLE" : reason;
 }
 
 export async function withWorkbenchThenKeys(
