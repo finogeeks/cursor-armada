@@ -1,3 +1,14 @@
+## 2026-12-03 — Android 0.1.30 · 扩展 0.4.101 · iOS TF 56 · 桌面 0.1.0
+
+### 修复
+
+- 详情和对话记录里问、答正文再次可见。0.1.29 把 `html, body` 和 `.md-viewport` 设成 `height: 100%; overflow: hidden`，Android WebView 里这个百分比经常算成 0，文字被裁成空白盒子，展开也看不到。改为 `height: auto`，并由原生把实际像素高度写入 `--armada-vh`（0 高度时不写入，避免再次裁空）。
+- 对话记录改为按需创建 WebView，滑出屏幕的气泡不再一直占着内存。Mermaid / 表格等仍限制在视口像素高度内。iOS 源码已对齐，这一轮不发 TestFlight。
+
+### 操作员注意
+
+装 `Armada-Remote-0.1.30-release.apk`（versionCode 31），盖掉 **0.1.29**。中台和中转不用再升。扩展仍是 **0.4.101**，不用 Reload。桌面仍是 **0.1.0**。iOS 源码已对齐，TestFlight 仍是 **56**，这一轮不发。
+
 ## 2026-12-03 — Android 0.1.29 · 扩展 0.4.101 · iOS TF 56 · 桌面 0.1.0
 
 ### 修复

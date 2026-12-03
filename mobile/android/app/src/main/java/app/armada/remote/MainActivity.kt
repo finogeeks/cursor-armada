@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -1748,7 +1749,7 @@ private class MermaidBridge(private val web: WebView, private val holder: Markdo
     @JavascriptInterface
     fun done() {
         web.post {
-            web.evaluateJavascript(MarkdownHtml.viewportOverflowJs(holder.scrollable), null)
+            web.evaluateJavascript(MarkdownHtml.viewportSizeJs(holder.viewportPx, holder.scrollable), null)
             web.evaluateJavascript(MarkdownHtml.MEASURE_JS) { raw ->
                 val h = raw?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
                 holder.onHeight(maxOf(h, 1f))
@@ -1762,6 +1763,7 @@ private class MarkdownHolder {
     var onHeight: (Float) -> Unit = {}
     var onWorkspaceFile: ((String) -> Unit)? = null
     var scrollable = false
+    var viewportPx = 0
 }
 
 @Composable
@@ -1778,7 +1780,9 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
     holder.onWorkspaceFile = onWorkspaceFile
     val requested = heightDp ?: maxOf(measured, 80f)
     val shown = minOf(requested, safeMax)
+    val viewportPx = with(LocalDensity.current) { shown.dp.roundToPx() }
     holder.scrollable = scrollable || (heightDp == null && markdownInternalScroll(measured, shown))
+    holder.viewportPx = viewportPx
     AndroidView(
         factory = { c ->
             WebView(c).apply {
@@ -1807,7 +1811,7 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
                 }
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String?) {
-                        view.evaluateJavascript(MarkdownHtml.viewportOverflowJs(holder.scrollable), null)
+                        view.evaluateJavascript(MarkdownHtml.viewportSizeJs(holder.viewportPx, holder.scrollable), null)
                         view.evaluateJavascript(MarkdownHtml.MEASURE_JS) { raw ->
                             val h = raw?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
                             holder.onHeight(maxOf(h, 1f))
@@ -1846,11 +1850,11 @@ fun MarkdownFrame(text: String, heightDp: Float? = null, onHeight: ((Float) -> U
             web.isVerticalScrollBarEnabled = false
             web.isNestedScrollingEnabled = holder.scrollable
             if (!holder.scrollable) web.scrollTo(0, 0)
-            web.evaluateJavascript(MarkdownHtml.viewportOverflowJs(holder.scrollable), null)
+            web.evaluateJavascript(MarkdownHtml.viewportSizeJs(holder.viewportPx, holder.scrollable), null)
             val key = "$text|$fontScale|$theme"
             if (holder.lastKey != key) {
                 holder.lastKey = key
-                val html = MarkdownHtml.from(text, fontScale, theme)
+                val html = MarkdownHtml.from(text, fontScale, theme, viewportPx.takeIf { it > 0 })
                 val base = if (html.contains("mermaid-boot.js")) "https://armada.local/" else null
                 web.loadDataWithBaseURL(base, html, "text/html", "utf-8", null)
             }
@@ -1908,21 +1912,28 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-        } else Column(
-            Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+        } else LazyColumn(
+            Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            err?.let { Text(it, color = StatusRed) }
+            err?.let { item { Text(it, color = StatusRed) } }
             if (rows.isNullOrEmpty() && err == null) {
-                Text(
-                    "还没有对话",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                )
+                item {
+                    Text(
+                        "还没有对话",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    )
+                }
             } else {
-                rows.orEmpty().forEach { item ->
+                itemsIndexed(rows.orEmpty(), key = { index, item ->
+                    when (item) {
+                        is ChatItemDto.Line -> "line-${item.role}-$index"
+                        is ChatItemDto.Process -> "process-${item.label}-$index"
+                    }
+                }) { _, item ->
                     when (item) {
                         is ChatItemDto.Line -> ChatTurnBubble(ChatTurnDto(item.role, item.text))
                         is ChatItemDto.Process -> ProcessFold(item)

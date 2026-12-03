@@ -5,13 +5,25 @@ object MarkdownHtml {
     const val MEASURE_JS =
         "(function(){var b=document.body;if(!b)return 1;var root=(b.querySelector&&b.querySelector('.md-viewport'))||b;if(!root.lastElementChild)return 1;var last=root.lastElementChild;while(last&&(last.tagName==='SCRIPT'||last.tagName==='STYLE'))last=last.previousElementSibling;if(!last)return 1;var mb=parseFloat(getComputedStyle(last).marginBottom)||0;var top=(root.getBoundingClientRect&&root.getBoundingClientRect().top)||0;return Math.ceil(Math.max(last.getBoundingClientRect().bottom+mb-top+(root.scrollTop||0),1));})()"
 
-    /** Toggle overflow on the fixed viewport without resizing the WebView to the full document. */
-    fun viewportOverflowJs(scrollable: Boolean): String {
+    /** Toggle overflow. Does not set a 0px viewport height, which would hide the text. */
+    fun viewportOverflowJs(scrollable: Boolean): String = viewportSizeJs(viewportPx = 0, scrollable = scrollable)
+
+    /**
+     * Pin the in-page viewport to a real pixel height from the native view.
+     * Skip the assignment when [viewportPx] is 0 so a not-yet-laid-out WebView
+     * cannot collapse --armada-vh and clip the markdown.
+     */
+    fun viewportSizeJs(viewportPx: Int, scrollable: Boolean): String {
         val mode = if (scrollable) "auto" else "hidden"
-        return "(function(){var v=document.querySelector('.md-viewport');if(!v)return;v.style.overflowY='$mode';if('$mode'==='hidden')v.scrollTop=0;})()"
+        val setVar = if (viewportPx > 0) {
+            "document.documentElement.style.setProperty('--armada-vh','${viewportPx}px');"
+        } else {
+            ""
+        }
+        return "(function(){${setVar}var v=document.querySelector('.md-viewport');if(!v)return;v.style.overflowY='$mode';if('$mode'==='hidden')v.scrollTop=0;})()"
     }
 
-    fun from(source: String, fontScale: String = "normal", theme: String = "dark"): String {
+    fun from(source: String, fontScale: String = "normal", theme: String = "dark", viewportPx: Int? = null): String {
         val blocks = splitFences(source.replace("\r\n", "\n"))
         val inner = blocks.joinToString("") { renderBlock(it) }
         val mermaid = blocks.any { it is Block.Fence && it.lang == "mermaid" }
@@ -30,19 +42,20 @@ object MarkdownHtml {
         val link = if (dark) "#599ce7" else "#3b82c4"
         val quote = if (dark) "#2a2a2a" else "#e5e5e5"
         val scripts = if (mermaid) """<script src="mermaid.min.js"></script><script src="mermaid-boot.js"></script>""" else ""
+        val vhDecl = viewportPx?.takeIf { it > 0 }?.let { "--armada-vh: ${it}px; " } ?: ""
         return """<!doctype html><html data-theme="${if (dark) "dark" else "light"}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <style>
-:root { color-scheme: ${if (dark) "dark" else "light"}; --md-scale: $scale; }
-html, body { margin: 0; padding: 0; height: 100%; max-height: 100%; overflow: hidden; }
+:root { color-scheme: ${if (dark) "dark" else "light"}; --md-scale: $scale; $vhDecl}
+html, body { margin: 0; padding: 0; height: auto; max-height: none; overflow: hidden; }
 body {
   font: calc(13px * var(--md-scale))/1.65 sans-serif;
   color: $fg;
   word-wrap: break-word;
   overflow-wrap: anywhere;
 }
-.md-viewport { height: 100%; max-height: 100%; overflow-x: hidden; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
-img, video, canvas { max-width: 100%; max-height: min(70vh, 720px); height: auto; }
+.md-viewport { height: auto; max-height: var(--armada-vh, none); overflow-x: hidden; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+img, video, canvas { max-width: 100%; max-height: min(720px, var(--armada-vh, 720px)); height: auto; }
 h1 { font-size: calc(16px * var(--md-scale)); font-weight: 600; margin: 12px 0 4px; color: $heading; }
 h2 { font-size: calc(15px * var(--md-scale)); font-weight: 600; margin: 12px 0 4px; color: $heading; }
 h3 { font-size: calc(14px * var(--md-scale)); font-weight: 500; margin: 12px 0 4px; color: $heading; }
@@ -58,7 +71,7 @@ pre {
   margin: 0 0 8px; padding: 10px; border-radius: 6px;
   background: $codeBg; color: $codeFg; overflow: auto; font-size: calc(12px * var(--md-scale));
   font-family: ui-monospace, monospace;
-  max-width: 100%; max-height: min(70vh, 720px);
+  max-width: 100%; max-height: min(720px, var(--armada-vh, 720px));
 }
 pre code { background: none; padding: 0; font-size: calc(12px * var(--md-scale)); }
 code {
@@ -68,9 +81,9 @@ code {
 table { border-collapse: collapse; font-size: calc(12px * var(--md-scale)); margin: 0 0 8px; width: 100%; }
 th, td { border: 1px solid $border; padding: 4px 8px; text-align: left; vertical-align: top; }
 th { font-weight: 600; }
-.wrap { overflow: auto; margin: 0 0 8px; max-width: 100%; max-height: min(70vh, 720px); }
-.mermaid { margin: 0 0 8px; overflow: auto; background: transparent; max-width: 100%; max-height: min(70vh, 720px); }
-.mermaid svg { max-width: 100%; max-height: min(70vh, 720px); height: auto; }
+.wrap { overflow: auto; margin: 0 0 8px; max-width: 100%; max-height: min(720px, var(--armada-vh, 720px)); }
+.mermaid { margin: 0 0 8px; overflow: auto; background: transparent; max-width: 100%; max-height: min(720px, var(--armada-vh, 720px)); }
+.mermaid svg { max-width: 100%; max-height: min(720px, var(--armada-vh, 720px)); height: auto; }
 .mermaid .background { fill: transparent !important; }
 </style></head><body><div class="md-viewport">$inner</div>$scripts</body></html>"""
     }

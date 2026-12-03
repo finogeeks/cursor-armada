@@ -109,6 +109,19 @@ describe("markdown content height", () => {
     expect(kt).toContain(MEASURE_JS);
   });
 
+  test("html wraps markdown in a viewport and does not use collapsing 100% height", () => {
+    const swift = readFileSync(join(root, "ios/ArmadaRemote/MarkdownView.swift"), "utf8");
+    const kt = readFileSync(join(root, "android/core/src/main/kotlin/app/armada/remote/MarkdownHtml.kt"), "utf8");
+    expect(kt).toContain('<div class="md-viewport">$inner</div>');
+    expect(swift).toContain('<div class="md-viewport">\\(inner)</div>');
+    expect(kt).not.toMatch(/html, body \{[^}]*height: 100%/);
+    expect(swift).not.toMatch(/html, body \{[^}]*height: 100%/);
+    expect(kt).toContain("--armada-vh");
+    expect(swift).toContain("--armada-vh");
+    expect(kt).toContain("height: auto");
+    expect(swift).toContain("height: auto");
+  });
+
   test("measures inside .md-viewport and adds its scrollTop", () => {
     const js = MEASURE_JS;
     const viewport = {
