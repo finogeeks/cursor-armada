@@ -284,6 +284,10 @@ func markdownOverflows(_ contentHeight: CGFloat, cap: CGFloat) -> Bool {
     contentHeight > cap
 }
 
+func showJumpToBottom(contentBottom: CGFloat, viewportHeight: CGFloat, slop: CGFloat = 1) -> Bool {
+    viewportHeight > 0 && contentBottom > viewportHeight + slop
+}
+
 func markdownInternalScroll(_ contentHeight: CGFloat, layoutHeight: CGFloat) -> Bool {
     contentHeight > layoutHeight + 0.5
 }
@@ -1734,6 +1738,34 @@ private struct DetailScrollOffsetKey: PreferenceKey {
     }
 }
 
+private struct ChatScrollContentBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+struct ListJumpCircleButton: View {
+    @Environment(\.hub) private var hub
+    let systemImage: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(hub.foreground)
+                .frame(width: 40, height: 40)
+                .background(hub.card.opacity(0.94), in: Circle())
+                .overlay { Circle().strokeBorder(hub.border, lineWidth: 1) }
+                .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
 struct DetailNotice: View {
     @Environment(\.hub) private var hub
     let text: String
@@ -1944,21 +1976,11 @@ struct RunDetailView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if showBackToTop {
-                Button {
+                ListJumpCircleButton(systemImage: "chevron.up", label: "回到顶部") {
                     withAnimation(.easeInOut(duration: 0.35)) {
                         proxy.scrollTo("detail-top", anchor: .top)
                     }
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(hub.foreground)
-                        .frame(width: 40, height: 40)
-                        .background(hub.card.opacity(0.94), in: Circle())
-                        .overlay { Circle().strokeBorder(hub.border, lineWidth: 1) }
-                        .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("回到顶部")
                 .padding(.trailing, 16)
                 .padding(.bottom, 16)
                 .transition(.opacity.combined(with: .scale(scale: 0.86)))
@@ -2324,6 +2346,8 @@ struct ChatHistoryView: View {
     @State private var page: ChatPageDTO?
     @State private var err: String?
     @State private var loaded = false
+    @State private var jumpToBottomVisible = false
+    @State private var chatViewport: CGFloat = 0
 
     var body: some View {
         Group {
@@ -2339,17 +2363,53 @@ struct ChatHistoryView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(Array(shownItems.enumerated()), id: \.offset) { _, item in
-                            if item.kind == "process", let label = item.label, let steps = item.steps, !steps.isEmpty {
-                                ProcessFoldRow(label: label, steps: steps)
-                            } else if item.kind == "user" || item.kind == "assistant", let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                                ChatTurnBubble(turn: ChatTurnDTO(role: item.kind, text: text))
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(Array(shownItems.enumerated()), id: \.offset) { _, item in
+                                if item.kind == "process", let label = item.label, let steps = item.steps, !steps.isEmpty {
+                                    ProcessFoldRow(label: label, steps: steps)
+                                } else if item.kind == "user" || item.kind == "assistant", let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                                    ChatTurnBubble(turn: ChatTurnDTO(role: item.kind, text: text))
+                                }
+                            }
+                        }
+                        .padding(16)
+                        .id("chat-bottom")
+                        .background {
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: ChatScrollContentBottomKey.self,
+                                    value: geo.frame(in: .named("chatScroll")).maxY
+                                )
                             }
                         }
                     }
-                    .padding(16)
+                    .coordinateSpace(name: "chatScroll")
+                    .background {
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { chatViewport = geo.size.height }
+                                .onChange(of: geo.size.height) { _, height in chatViewport = height }
+                        }
+                    }
+                    .onPreferenceChange(ChatScrollContentBottomKey.self) { bottom in
+                        let next = showJumpToBottom(contentBottom: bottom, viewportHeight: chatViewport)
+                        if next != jumpToBottomVisible { jumpToBottomVisible = next }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if jumpToBottomVisible {
+                            ListJumpCircleButton(systemImage: "chevron.down", label: "跳到最底部") {
+                                withAnimation(.easeInOut(duration: 0.35)) {
+                                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                                }
+                            }
+                            .padding(.trailing, 16)
+                            .padding(.bottom, 16)
+                            .transition(.opacity.combined(with: .scale(scale: 0.86)))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.18), value: jumpToBottomVisible)
                 }
             }
         }

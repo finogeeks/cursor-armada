@@ -52,7 +52,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -86,6 +88,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -1200,14 +1203,18 @@ fun DetailNotice(text: String) {
 }
 
 @Composable
-fun BackToTopButton(onClick: () -> Unit) {
+fun BackToTopButton(
+    down: Boolean = false,
+    contentDescription: String = if (down) "跳到最底部" else "回到顶部",
+    onClick: () -> Unit,
+) {
     val ink = MaterialTheme.colorScheme.onSurface
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         shadowElevation = 3.dp,
-        modifier = Modifier.size(40.dp).semantics { contentDescription = "回到顶部" },
+        modifier = Modifier.size(40.dp).semantics { this.contentDescription = contentDescription },
     ) {
         Box(
             Modifier.fillMaxSize().border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
@@ -1216,14 +1223,30 @@ fun BackToTopButton(onClick: () -> Unit) {
             Canvas(Modifier.size(14.dp)) {
                 val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val mark = Path().apply {
-                    moveTo(size.width * 0.18f, size.height * 0.62f)
-                    lineTo(size.width * 0.5f, size.height * 0.32f)
-                    lineTo(size.width * 0.82f, size.height * 0.62f)
+                    if (down) {
+                        moveTo(size.width * 0.18f, size.height * 0.38f)
+                        lineTo(size.width * 0.5f, size.height * 0.68f)
+                        lineTo(size.width * 0.82f, size.height * 0.38f)
+                    } else {
+                        moveTo(size.width * 0.18f, size.height * 0.62f)
+                        lineTo(size.width * 0.5f, size.height * 0.32f)
+                        lineTo(size.width * 0.82f, size.height * 0.62f)
+                    }
                 }
                 drawPath(mark, ink, style = stroke)
             }
         }
     }
+}
+
+suspend fun LazyListState.animateScrollToListBottom() {
+    val lastIndex = layoutInfo.totalItemsCount - 1
+    if (lastIndex < 0) return
+    animateScrollToItem(lastIndex)
+    val item = layoutInfo.visibleItemsInfo.lastOrNull() ?: return
+    if (item.index != lastIndex) return
+    val delta = (item.offset + item.size) - layoutInfo.viewportEndOffset
+    if (delta > 1) animateScrollBy(delta.toFloat())
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1806,6 +1829,21 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
             }
         },
     ) { pad ->
+        val listState = rememberLazyListState()
+        val jumpToBottomVisible by remember {
+            derivedStateOf {
+                val info = listState.layoutInfo
+                val last = info.visibleItemsInfo.lastOrNull()
+                showJumpToBottom(
+                    totalItems = info.totalItemsCount,
+                    viewportEnd = info.viewportEndOffset,
+                    lastVisibleIndex = last?.index,
+                    lastVisibleOffset = last?.offset,
+                    lastVisibleSize = last?.size,
+                )
+            }
+        }
+        Box(Modifier.padding(pad).fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
@@ -1818,7 +1856,7 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
                     }
                 }
             },
-            modifier = Modifier.padding(pad).fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
         ) {
         val rows = page?.let { chatRows(it, watched?.latestPromptBody.orEmpty()) }
         if (rows == null && err == null) {
@@ -1830,6 +1868,7 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
         val turnHeights = remember { mutableStateMapOf<String, Float>() }
         LazyColumn(
             Modifier.fillMaxSize().padding(16.dp),
+            state = listState,
         ) {
             err?.let { item { Text(it, color = StatusRed) } }
             if (rows.isNullOrEmpty() && err == null) {
@@ -1846,6 +1885,17 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
                 chatHistoryMarkdownRows(rows.orEmpty(), expandedTurns, turnHeights)
             }
         }
+        }
+        }
+        AnimatedVisibility(
+            visible = jumpToBottomVisible,
+            enter = fadeIn() + scaleIn(initialScale = 0.86f),
+            exit = fadeOut() + scaleOut(targetScale = 0.86f),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+        ) {
+            BackToTopButton(down = true) {
+                scope.launch { listState.animateScrollToListBottom() }
+            }
         }
         }
     }

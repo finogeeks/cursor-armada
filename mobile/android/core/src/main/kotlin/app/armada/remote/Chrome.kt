@@ -188,3 +188,23 @@ fun iosPaletteArgb(dark: Boolean) = IosPaletteArgb(
     border = if (dark) 0x1AFFFFFFL else 0xFFE5E5E5L,
     ask = if (dark) 0xFF599CE7L else 0xFF3B82C4L,
 )
+
+/**
+ * Whether a "jump to bottom" control should show. True when the list has items
+ * and the last item is not fully inside the viewport. False before the first
+ * layout (no visible items yet) so a short list does not flash the button.
+ */
+fun showJumpToBottom(
+    totalItems: Int,
+    viewportEnd: Int,
+    lastVisibleIndex: Int?,
+    lastVisibleOffset: Int?,
+    lastVisibleSize: Int?,
+    slop: Int = 1,
+): Boolean {
+    if (totalItems <= 0) return false
+    if (lastVisibleIndex == null || lastVisibleOffset == null || lastVisibleSize == null) return false
+    if (lastVisibleIndex < totalItems - 1) return true
+    return lastVisibleOffset + lastVisibleSize > viewportEnd + slop
+}
+

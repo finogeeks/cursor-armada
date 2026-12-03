@@ -153,4 +153,16 @@ class ChromeLogicTest {
         assertEquals(0x1AFFFFFFL, dark.border)
         assertEquals(0xFFE5E5E5L, light.border)
     }
+
+    @Test
+    fun showJumpToBottomWhenLatestIsNotFullyVisible() {
+        assertFalse(showJumpToBottom(0, 800, null, null, null))
+        assertFalse(showJumpToBottom(5, 0, null, null, null))
+        assertTrue(showJumpToBottom(10, 800, lastVisibleIndex = 3, lastVisibleOffset = 0, lastVisibleSize = 200))
+        assertFalse(showJumpToBottom(4, 800, lastVisibleIndex = 3, lastVisibleOffset = 600, lastVisibleSize = 200))
+        assertTrue(showJumpToBottom(4, 800, lastVisibleIndex = 3, lastVisibleOffset = 700, lastVisibleSize = 200))
+        assertFalse(showJumpToBottom(1, 800, lastVisibleIndex = 0, lastVisibleOffset = 0, lastVisibleSize = 400))
+        assertFalse(showJumpToBottom(3, 800, lastVisibleIndex = 2, lastVisibleOffset = 799, lastVisibleSize = 1, slop = 1))
+        assertTrue(showJumpToBottom(3, 800, lastVisibleIndex = 2, lastVisibleOffset = 702, lastVisibleSize = 100, slop = 1))
+    }
 }
