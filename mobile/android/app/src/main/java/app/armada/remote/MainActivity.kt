@@ -1545,7 +1545,6 @@ fun DetailPromptCard(label: String, text: String) {
     var contentH by remember(text) { mutableFloatStateOf(40f) }
     var expanded by remember(text) { mutableStateOf(false) }
     val overflows = markdownOverflows(contentH, DETAIL_PROMPT_MAX_HEIGHT)
-    val collapsed = overflows && !expanded
     val blocks = remember(text) { MarkdownBlocks.parse(text) }
     val bubble = LocalIosPalette.current.secondary
     Column(
@@ -1557,7 +1556,7 @@ fun DetailPromptCard(label: String, text: String) {
             if (overflows) BarButton(markdownToggleLabel(expanded), compact = true) { expanded = !expanded }
         }
         Spacer(Modifier.height(8.dp))
-        if (collapsed) {
+        if (!expanded) {
             CollapsedMarkdownGroup(blocks, fadeColor = bubble, onContentHeight = { contentH = it })
         } else {
             MeasuredMarkdownColumn(blocks, null) { contentH = it }
@@ -1906,11 +1905,10 @@ fun ChatTurnBubble(turn: ChatTurnDto, onWorkspaceFile: ((String) -> Unit)? = nul
     var contentH by remember(turn.text) { mutableFloatStateOf(24f) }
     var expanded by remember(turn.text) { mutableStateOf(false) }
     val overflows = markdownOverflows(contentH, CHAT_TURN_MAX_HEIGHT)
-    val collapsed = overflows && !expanded
     val blocks = remember(turn.text) { MarkdownBlocks.parse(turn.text) }
     val user = turn.role == "user"
     ChatTurnShell(user = user, first = true, last = true) {
-        if (collapsed) {
+        if (!expanded) {
             CollapsedMarkdownGroup(
                 blocks,
                 onWorkspaceFile = onWorkspaceFile,

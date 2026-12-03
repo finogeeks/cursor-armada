@@ -60,6 +60,12 @@ object MarkdownBlocks {
         blocks.any { isWebViewIsland(it) } || blocks.size > threshold
 
     /**
+     * Collapsed previews always stay one clipped group, even when [needsLift] is true.
+     * Only an expanded document that actually needs lifting is split into parent-list items.
+     */
+    fun shouldLiftIntoParent(expanded: Boolean, needsLift: Boolean): Boolean = expanded && needsLift
+
+    /**
      * Short plain-text replies stay one Group (a native Column in one parent item).
      * A Mermaid island or many blocks are lifted into multiple parent-list items.
      * Never nest a Lazy list inside a Lazy item: each item is a Column or one island.

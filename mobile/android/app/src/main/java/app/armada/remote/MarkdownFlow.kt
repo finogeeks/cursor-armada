@@ -585,12 +585,11 @@ fun LazyListScope.chatTurnItems(
 ) {
     val blocks = MarkdownBlocks.parse(turn.text)
     val overflows = markdownOverflows(contentHeight, CHAT_TURN_MAX_HEIGHT)
-    val collapsed = overflows && !expanded
     val user = turn.role == "user"
-    if (collapsed || !MarkdownBlocks.needsLift(blocks)) {
+    if (!MarkdownBlocks.shouldLiftIntoParent(expanded, MarkdownBlocks.needsLift(blocks))) {
         item(key = key) {
             ChatTurnShell(user = user, first = true, last = true) {
-                if (collapsed) {
+                if (!expanded) {
                     CollapsedMarkdownGroup(
                         blocks,
                         onWorkspaceFile = onWorkspaceFile,
@@ -639,12 +638,11 @@ fun LazyListScope.detailPromptItems(
 ) {
     val blocks = MarkdownBlocks.parse(text)
     val overflows = markdownOverflows(contentHeight, DETAIL_PROMPT_MAX_HEIGHT)
-    val collapsed = overflows && !expanded
-    if (collapsed || !MarkdownBlocks.needsLift(blocks)) {
+    if (!MarkdownBlocks.shouldLiftIntoParent(expanded, MarkdownBlocks.needsLift(blocks))) {
         item(key = "prompt") {
             DetailCardShell(first = true, last = true) {
                 DetailCardHeader(label, overflows, expanded, onToggle)
-                if (collapsed) {
+                if (!expanded) {
                     CollapsedMarkdownGroup(
                         blocks,
                         fadeColor = LocalIosPalette.current.secondary,

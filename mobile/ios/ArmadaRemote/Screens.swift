@@ -1653,7 +1653,6 @@ struct DetailPromptCard: View {
     @Environment(\.hub) private var hub
 
     private var overflows: Bool { markdownOverflows(contentHeight, cap: detailPromptMaxHeight) }
-    private var collapsed: Bool { overflows && !expanded }
     private var blocks: [MdBlock] { MarkdownBlocks.parse(text) }
 
     var body: some View {
@@ -1669,7 +1668,7 @@ struct DetailPromptCard: View {
                     }
                 }
             }
-            if collapsed {
+            if !expanded {
                 CollapsedMarkdownGroup(blocks: blocks, fadeColor: hub.muted, minHeight: 24) { contentHeight = $0 }
             } else {
                 MarkdownBlockColumn(blocks: blocks)
@@ -2207,12 +2206,11 @@ struct ChatTurnBubble: View {
     @State private var expanded = false
     private var isUser: Bool { turn.role == "user" }
     private var overflows: Bool { markdownOverflows(height, cap: chatTurnMaxHeight) }
-    private var collapsed: Bool { overflows && !expanded }
     private var blocks: [MdBlock] { MarkdownBlocks.parse(turn.text) }
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 0) {
-            if collapsed {
+            if !expanded {
                 CollapsedMarkdownGroup(blocks: blocks, fadeColor: isUser ? hub.muted : hub.background, minHeight: 24) { height = $0 }
             } else {
                 MarkdownBlockColumn(blocks: blocks, onWorkspaceFile: onWorkspaceFile)

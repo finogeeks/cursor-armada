@@ -262,4 +262,12 @@ class MarkdownBlocksTest {
         assertEquals(10f, MarkdownBlocks.FENCE_PAD)
         assertEquals(6f, MarkdownBlocks.FENCE_RADIUS)
     }
+
+    @Test
+    fun shouldLiftIntoParentOnlyWhenExpandedAndNeeded() {
+        assertFalse(MarkdownBlocks.shouldLiftIntoParent(expanded = false, needsLift = false))
+        assertFalse(MarkdownBlocks.shouldLiftIntoParent(expanded = false, needsLift = true))
+        assertFalse(MarkdownBlocks.shouldLiftIntoParent(expanded = true, needsLift = false))
+        assertTrue(MarkdownBlocks.shouldLiftIntoParent(expanded = true, needsLift = true))
+    }
 }
