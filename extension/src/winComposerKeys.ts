@@ -45,6 +45,8 @@ export type WinKeySender = {
   putImage(path: string): Promise<void>;
   key(token: AskKey): Promise<void>;
   close(): Promise<void>;
+  /** Windows 没有 open -b。openedWorkspace 恒为 false，只记录最近一次选中的窗标题。 */
+  getRaiseInfo(): { openedWorkspace: boolean; focusedWindow: string };
 };
 
 export function createWinKeySender(over: Partial<WinKeyDeps> = {}): WinKeySender {
@@ -61,6 +63,7 @@ export function createWinKeySender(over: Partial<WinKeyDeps> = {}): WinKeySender
   const resident = (): WinResident => owned ?? sharedWinResident();
   const send = (line: string | null, timeout = opTimeout, timeoutError = "KEY_SEND_FAILED") =>
     resident().request(line, timeout, timeoutError);
+  let focusedWindow = "";
 
   async function focusWindow(): Promise<void> {
     if (!windowTitle) {
@@ -70,6 +73,7 @@ export function createWinKeySender(over: Partial<WinKeyDeps> = {}): WinKeySender
     const listed = await resident().request("LIST", opTimeout, "FOCUS_LOST");
     const picked = pickCursorWindow(parseWinWindowList(listed), windowTitle);
     if (!picked) throw new Error("FOCUS_LOST");
+    focusedWindow = picked.title;
     await send(`F\t${picked.pid}`);
   }
 
@@ -90,5 +94,6 @@ export function createWinKeySender(over: Partial<WinKeyDeps> = {}): WinKeySender
       if (owned) await owned.close();
       else retireWinResident();
     },
+    getRaiseInfo: () => ({ openedWorkspace: false, focusedWindow }),
   };
 }

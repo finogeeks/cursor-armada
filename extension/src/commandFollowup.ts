@@ -1,4 +1,5 @@
 import { COMPOSER_ADD_FILES, COMPOSER_FOCUS, COMPOSER_OPEN, type CommandAttachment } from "./commandSubmit";
+import { FOLLOWUP_COMPOSER_UNCONFIRMED, openAndConfirmBoundComposer } from "./followupComposerConfirm";
 
 export const SWITCH_TO_MODEL_SLUG = "cursorai.action.switchToModelSlug";
 export const SWITCH_TO_MODEL = "cursorai.action.switchToModel";
@@ -32,7 +33,7 @@ export type FollowupDeps = {
   writeText: (text: string) => Promise<void>;
   writeImage: (bytes: Buffer, mime: string) => Promise<void>;
   readFile: (path: string) => Buffer;
-  /** 打开目标 composer 之后、粘贴和回车之前，把本窗口提到前台。 */
+  /** 打开目标 composer 之前把本窗口提到前台。生产包按键路径会先复用工作区并核对焦点。 */
   focusWindow?: () => Promise<void>;
   /** 目标窗锁定之后，全选并删掉输入框里的草稿，再贴这一次的提示词。 */
   clearDraft: () => Promise<void>;
@@ -40,6 +41,7 @@ export type FollowupDeps = {
   enter: () => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   uriFile: (path: string) => unknown;
+  log?: (message: string) => void;
 };
 
 function imageMime(path: string): string {
@@ -54,8 +56,9 @@ function imageWaitMs(byteLength: number): number {
 }
 
 /**
- * 同一条对话续聊。先聚焦这条 composer，把目标窗抢回键盘焦点，全选删掉上次没发出去的草稿，再粘贴并回车。
- * 抢不回目标窗就不清空、不粘贴、不回车。图片用系统粘贴，文件用 addfilestocomposer。不打开 9222，不新开对话。
+ * 同一条对话续聊。先把目标窗抢回键盘焦点（生产包按键路径会复用工作区），再打开绑定 composer 并确认
+ * 选中的就是这个 conversationId，然后才全选删掉草稿、粘贴并回车。
+ * 抢不回目标窗、或确认不了已打开绑定会话，就不清空、不粘贴、不回车。图片用系统粘贴，文件用 addfilestocomposer。不打开 9222，不新开对话。
  */
 export async function submitFollowupByKeys(
   deps: FollowupDeps,
@@ -78,8 +81,15 @@ export async function submitFollowupByKeys(
   }
   if (input.shouldAbort?.()) return { ok: false, reason: "CANCELLED" };
 
-  await deps.executeCommand(COMPOSER_OPEN, input.conversationId);
-  await deps.executeCommand(COMPOSER_FOCUS, input.conversationId);
+  if (deps.focusWindow) await deps.focusWindow();
+  if (input.shouldAbort?.()) return { ok: false, reason: "CANCELLED" };
+
+  const confirmed = await openAndConfirmBoundComposer(
+    { executeCommand: deps.executeCommand, log: deps.log },
+    input.conversationId,
+  );
+  if (!confirmed.ok) return { ok: false, reason: confirmed.reason ?? FOLLOWUP_COMPOSER_UNCONFIRMED };
+
   if (input.model) {
     try {
       await pinComposerModel(deps.executeCommand, input.model, input.previousModel ?? null, input.modelParams ?? []);
@@ -90,7 +100,6 @@ export async function submitFollowupByKeys(
   await deps.sleep(200);
   if (input.shouldAbort?.()) return { ok: false, reason: "CANCELLED" };
 
-  if (deps.focusWindow) await deps.focusWindow();
   await deps.clearDraft();
   if (input.shouldAbort?.()) return { ok: false, reason: "CANCELLED" };
 

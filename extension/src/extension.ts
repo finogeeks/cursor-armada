@@ -525,12 +525,17 @@ export function activate(context: vscode.ExtensionContext): void {
             writeText: (text) => vscode.env.clipboard.writeText(text),
             writeImage: (bytes, mime) => writer.write(bytes, mime),
             readFile: (path) => readFileSync(path),
-            focusWindow: () => keys.focusWindow(),
+            focusWindow: async () => {
+              await keys.focusWindow();
+              const info = keys.getRaiseInfo();
+              log(`followup raise info openedWorkspace=${info.openedWorkspace} window=${info.focusedWindow}`);
+            },
             clearDraft: () => keys.clearDraft(),
             paste: () => keys.paste(),
             enter: () => keys.enter(),
             sleep: sleepMs,
             uriFile: (path) => vscode.Uri.file(path),
+            log,
           }, followupInput);
           log(`followup keys run conversation=${conversationId} ok=${submitted.ok}${submitted.reason ? ` reason=${submitted.reason}` : ""}`);
           return submitted;

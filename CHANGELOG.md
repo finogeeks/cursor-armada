@@ -1,3 +1,13 @@
+## 2026-12-04 — 扩展 0.4.102 · Android 0.1.36 · iOS TF 56 · 桌面 0.1.0
+
+### 修复
+
+- 已绑定续聊在生产包走按键回退时：先举起目标窗（Mac 上即使标题已经对上，也要 `open -b` 复用工作区并再核对精确标题焦点），再打开绑定会话。用 Cursor 3.32.25 官方命令 `composer.getOrderedSelectedComposerIds` 确认选中的就是该 conversationId 之后，才全选、粘贴、回车。确认不了或命令返回无法解析时立即停键，报 `FOLLOWUP_COMPOSER_UNCONFIRMED`，不再空等 20 秒才变成 `FOLLOWUP_NOT_STARTED`。不把 `composer.openComposer` 没抛错当成已选中。Windows 同样确认前不发键（`open -b` 只是 Mac 手段）。未改进程内提交，也没有把已绑定续聊改成 `composer.createNew`。
+
+### 操作员注意
+
+扩展升到 **0.4.102**。被控窗口空闲后 Reload 扩展。中台 `REQUIRED_EXTENSION_VERSION` 已改为 **0.4.102**。Android / iOS 源码已加上该原因码文案，这一轮不打 APK、不发 TestFlight。桌面仍是 **0.1.0**。中台和中转协议未改。
+
 ## 2026-12-04 — Android 0.1.36 · 扩展 0.4.101 · iOS TF 56 · 桌面 0.1.0
 
 ### 修复

@@ -222,12 +222,19 @@ describe("mac composer keys", () => {
     await expect(sender.focusWindow()).rejects.toThrow("FOCUS_LOST");
   });
 
-  test("sends at once when the target window already has keyboard focus", async () => {
+  test("reuses the workspace with open -b even when the target window already has keyboard focus", async () => {
     const sim = focusSim({ windows: ["Grok Build Settings — desk", "Browser Tab — Aris"], front: "Cursor", focused: "Grok Build Settings — desk" });
     const sender = sim.sender("desk");
     await sender.paste();
     expect(sim.keys).toEqual([macKeyScript("V")]);
-    expect(sim.opened).toBe(0);
+    expect(sim.opened).toBe(1);
+    expect(sender.getRaiseInfo()).toEqual({
+      openedWorkspace: true,
+      focusedWindow: "Cursor / Grok Build Settings — desk",
+    });
+    await sender.enter();
+    expect(sim.opened).toBe(1);
+    expect(sim.keys).toEqual([macKeyScript("V"), macKeyScript("ENTER")]);
   });
 
   test("10:51 style: AXRaise reports ok but focus stays on Aris, so open -b moves it before any key", async () => {

@@ -24,6 +24,13 @@ export type MacKeyDeps = {
   log?: (message: string) => void;
 };
 
+export type RaiseInfo = {
+  /** 这次 sender 是否已经成功调用过 openWorkspace（Mac 上即 open -b）。 */
+  openedWorkspace: boolean;
+  /** 最近一次读到的前台焦点，格式 front / window。 */
+  focusedWindow: string;
+};
+
 export type MacKeySender = {
   focusWindow(): Promise<void>;
   /** 全选并删除目标窗输入框里的草稿。调用前必须已经锁住目标窗。 */
@@ -32,6 +39,7 @@ export type MacKeySender = {
   enter(): Promise<void>;
   key(token: AskKey): Promise<void>;
   close(): Promise<void>;
+  getRaiseInfo(): RaiseInfo;
 };
 
 export function macKeyScript(token: AskKey | "V" | "SELECT_ALL" | "DELETE"): string {
@@ -390,10 +398,35 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
   /**
    * 生产包没有调试口，扩展宿主也没有窗口句柄。
    * 先用本窗的工作区文件让 Cursor 复用那一扇窗并核对焦点。
+   * 生产包按键路径只要提供了 openWorkspace，第一次举窗不得因为标题已经对上就跳过 open -b，
+   * 仍要复用工作区再核对精确标题焦点。同一次 sender 后续按键只需再核对焦点。
    * open -b 没把目标窗提到前台时，再按标题/pid 精确 AXRaise；选不中或焦点仍对不上就失败。
    * 禁止只 activate 整个 Cursor。未尝试打开工作区时不按标题去搜。
    */
+  let reusedWorkspace = false;
+  let openedWorkspace = false;
+
   async function focusTarget(folder: string): Promise<boolean> {
+    if (openWorkspace && !reusedWorkspace) {
+      const opened = await tryOpenWorkspace();
+      if (opened) {
+        reusedWorkspace = true;
+        openedWorkspace = true;
+      }
+      if (opened && await waitFocused(folder)) {
+        log(`followup raise open workspace focused folder=${folder} window=${lastFocus}`);
+        return true;
+      }
+      if (raise) {
+        let raised = false;
+        try { raised = await raise(); } catch { raised = false; }
+        if (raised && await waitFocused(folder)) return true;
+      }
+      if (opened && await raiseListedWindow(folder)) return true;
+      if (!opened && await targetFocused(folder)) return true;
+      log(`followup raise focus not on target folder=${folder} focused=${lastFocus}`);
+      return false;
+    }
     if (await targetFocused(folder)) return true;
     if (raise) {
       let raised = false;
@@ -401,6 +434,7 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
       if (raised && await waitFocused(folder)) return true;
     }
     const opened = await tryOpenWorkspace();
+    if (opened) openedWorkspace = true;
     if (opened && await waitFocused(folder)) {
       log(`followup raise open workspace focused folder=${folder} window=${lastFocus}`);
       return true;
@@ -478,5 +512,6 @@ export function createMacKeySender(over: Partial<MacKeyDeps> = {}): MacKeySender
     enter: () => send(macKeyScript("ENTER")),
     key: (token) => send(macKeyScript(token)),
     close: async () => {},
+    getRaiseInfo: () => ({ openedWorkspace, focusedWindow: lastFocus }),
   };
 }

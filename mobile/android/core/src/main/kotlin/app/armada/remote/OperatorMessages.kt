@@ -62,6 +62,7 @@ fun operatorMessage(code: String): String = when (code) {
     "IMAGE_PASTE_DISABLED" -> "被控机关了贴图"
     "IMAGE_PASTE_FAILED" -> "图片没贴进 Cursor，请重试"
     "FOLLOWUP_NOT_STARTED" -> "续聊没有发出去。Cursor 没有开始这一轮，上一轮答复还在。"
+    "FOLLOWUP_COMPOSER_UNCONFIRMED" -> "续聊没有发出去。没有确认已经打开绑定会话，所以没有发出按键。"
     "NO_ACTIVITY" -> "已经开始，但有几分钟没有新的思考、工具或回复。"
     "COMPOSER_ERROR" -> "Cursor 提交时中断了这一轮，没有生成回复。"
     "NO_ROUTE" -> "当前中转还不支持发图"
