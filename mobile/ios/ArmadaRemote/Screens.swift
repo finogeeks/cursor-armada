@@ -1652,12 +1652,10 @@ struct MarkdownFade: View {
 struct DetailPromptCard: View {
     let label: String
     let text: String
-    @Binding var contentHeight: CGFloat
     @State private var expanded = false
     @Environment(\.hub) private var hub
 
-    private var overflows: Bool { markdownOverflows(contentHeight, cap: detailPromptMaxHeight) }
-    private var blocks: [MdBlock] { MarkdownBlocks.parse(text) }
+    private var preview: MarkdownBlocks.CollapsedPlainPreview { MarkdownBlocks.collapsedPlainPreview(text) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1666,24 +1664,16 @@ struct DetailPromptCard: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(hub.mutedForeground)
                 Spacer(minLength: 8)
-                if overflows {
+                if preview.overflows {
                     VolumeButton(title: markdownToggleLabel(expanded), kind: .quiet, compact: true, expand: false) {
                         withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                     }
                 }
             }
             if !expanded {
-                CollapsedMarkdownGroup(blocks: blocks, fadeColor: hub.muted, minHeight: 24) { contentHeight = $0 }
+                CollapsedPlainPreview(text: preview.text)
             } else {
-                MarkdownBlockColumn(blocks: blocks)
-                    .background(
-                        GeometryReader { g in
-                            Color.clear.preference(key: DetailPromptHeightKey.self, value: g.size.height)
-                        }
-                    )
-                    .onPreferenceChange(DetailPromptHeightKey.self) { h in
-                        if h > 0 { contentHeight = h }
-                    }
+                MarkdownBlockColumn(blocks: MarkdownBlocks.parse(text))
             }
         }
         .padding(12)
@@ -1691,11 +1681,6 @@ struct DetailPromptCard: View {
         .background(hub.muted, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onChange(of: text) { _, _ in expanded = false }
     }
-}
-
-private struct DetailPromptHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 struct DetailReplyBlock: View {
@@ -1800,7 +1785,6 @@ struct RunDetailView: View {
     @State private var run: RunDTO?
     @State private var err: String?
     @State private var mdHeight: CGFloat = 120
-    @State private var promptHeight: CGFloat = 40
     @State private var showDispatch = false
     @State private var copied = false
     @State private var filePath: String?
@@ -1857,8 +1841,7 @@ struct RunDetailView: View {
                     if !run.latestPromptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         DetailPromptCard(
                             label: "最近",
-                            text: run.latestPromptBody,
-                            contentHeight: $promptHeight
+                            text: run.latestPromptBody
                         )
                         .padding(.top, 12)
                     }
@@ -2031,7 +2014,6 @@ struct RunDetailView: View {
         .task(id: runId) {
             copied = false
             mdHeight = 120
-            promptHeight = 40
             if run == nil { run = streamed }
             session.watchingId = runId
             session.markOpened(runId)
@@ -2224,28 +2206,18 @@ struct ChatTurnBubble: View {
     let turn: ChatTurnDTO
     var onWorkspaceFile: ((String) -> Void)? = nil
     @Environment(\.hub) private var hub
-    @State private var height: CGFloat = 24
     @State private var expanded = false
     private var isUser: Bool { turn.role == "user" }
-    private var overflows: Bool { markdownOverflows(height, cap: chatTurnMaxHeight) }
-    private var blocks: [MdBlock] { MarkdownBlocks.parse(turn.text) }
+    private var preview: MarkdownBlocks.CollapsedPlainPreview { MarkdownBlocks.collapsedPlainPreview(turn.text) }
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 0) {
             if !expanded {
-                CollapsedMarkdownGroup(blocks: blocks, fadeColor: isUser ? hub.muted : hub.background, minHeight: 24) { height = $0 }
+                CollapsedPlainPreview(text: preview.text)
             } else {
-                MarkdownBlockColumn(blocks: blocks, onWorkspaceFile: onWorkspaceFile)
-                .background(
-                    GeometryReader { g in
-                        Color.clear.preference(key: ChatTurnHeightKey.self, value: g.size.height)
-                    }
-                )
-                .onPreferenceChange(ChatTurnHeightKey.self) { h in
-                    if h > 0 { height = h }
-                }
+                MarkdownBlockColumn(blocks: MarkdownBlocks.parse(turn.text), onWorkspaceFile: onWorkspaceFile)
             }
-            if overflows {
+            if preview.overflows {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                 } label: {
@@ -2268,11 +2240,6 @@ struct ChatTurnBubble: View {
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .onChange(of: turn.text) { _, _ in expanded = false }
     }
-}
-
-private struct ChatTurnHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 struct ProcessFoldRow: View {

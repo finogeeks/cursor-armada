@@ -7,8 +7,9 @@ package app.armada.remote
  * implementation (see MarkdownHtml / MarkdownHTML). Do not add a third parser.
  *
  * WebView islands are reserved for Mermaid. Tables and code fences are native
- * and must not grow a vertical inner scroller. Collapsed previews clip the
- * whole block group to [COLLAPSED_PREVIEW_DP] with a [COLLAPSED_FADE_DP] fade.
+ * and must not grow a vertical inner scroller. Collapsed previews are plain
+ * text truncated to [COLLAPSED_PREVIEW_MAX_CHARS] code points — they must not
+ * measure Markdown blocks, start a WebView, or lay out Mermaid or tables.
  */
 sealed class MdInline {
     data class Text(val text: String) : MdInline()
@@ -39,6 +40,13 @@ data class MarkdownFlowItem(
 object MarkdownBlocks {
     const val COLLAPSED_PREVIEW_DP = 180f
     const val COLLAPSED_FADE_DP = 28f
+    /**
+     * Folded chat turns and the detail「最近」prompt show at most this many
+     * Unicode code points of stripped plain text. 240 ≈ eight 13px / 1.65
+     * lines of CJK (180dp / 21.45dp ≈ 8.4 lines; ~30 glyphs per typical
+     * phone content width). Surrogate pairs are never split.
+     */
+    const val COLLAPSED_PREVIEW_MAX_CHARS = 240
     const val LIFT_BLOCK_THRESHOLD = 6
 
     fun parse(source: String): List<MdBlock> = splitFences(source.replace("\r\n", "\n"))
@@ -57,10 +65,10 @@ object MarkdownBlocks {
     fun webViewLayoutHeight(content: Float, cap: Float): Float = mermaidIslandHeight(content, cap)
 
     fun needsLift(blocks: List<MdBlock>, threshold: Int = LIFT_BLOCK_THRESHOLD): Boolean =
-        blocks.any { isWebViewIsland(it) } || blocks.size > threshold
+        blocks.any { isWebViewIsland(it) || isHeavyBlock(it) } || blocks.size > threshold
 
     /**
-     * Collapsed previews always stay one clipped group, even when [needsLift] is true.
+     * Collapsed previews stay a plain-text prefix, even when [needsLift] is true.
      * Only an expanded document that actually needs lifting is split into parent-list items.
      */
     fun shouldLiftIntoParent(expanded: Boolean, needsLift: Boolean): Boolean = expanded && needsLift
@@ -74,17 +82,249 @@ object MarkdownBlocks {
         if (!needsLift(blocks, threshold)) {
             return listOf(MarkdownFlowItem(MarkdownItemKind.Group, blocks))
         }
-        return blocks.map { block ->
-            if (isWebViewIsland(block)) MarkdownFlowItem(MarkdownItemKind.Island, listOf(block))
-            else MarkdownFlowItem(MarkdownItemKind.Group, listOf(block))
+        return blocks.flatMap { block ->
+            if (isWebViewIsland(block)) listOf(MarkdownFlowItem(MarkdownItemKind.Island, listOf(block)))
+            else splitHeavyBlock(block).map { MarkdownFlowItem(MarkdownItemKind.Group, listOf(it)) }
         }
     }
 
     fun collapsedClipHeight(contentHeight: Float, cap: Float = COLLAPSED_PREVIEW_DP, minHeight: Float = 24f): Float =
         minOf(maxOf(contentHeight, minHeight), cap)
 
-    /** Collapsed previews clip the whole group. They must not inner-scroll or rely on a WebView max-height. */
+    /** Collapsed previews are a truncated Text; they must not inner-scroll or start a WebView. */
     fun collapsedUsesInnerScroll(): Boolean = false
+
+    data class CollapsedPlainPreview(
+        val text: String,
+        val overflows: Boolean,
+    )
+
+    fun collapsedPreviewCharCount(text: String): Int =
+        if (text.isEmpty()) 0 else text.codePointCount(0, text.length)
+
+    /** Prefix of [maxChars] Unicode code points; never splits a surrogate pair. */
+    fun takeCollapsedPreviewChars(text: String, maxChars: Int = COLLAPSED_PREVIEW_MAX_CHARS): String {
+        if (maxChars <= 0 || text.isEmpty()) return ""
+        var i = 0
+        var n = 0
+        while (i < text.length && n < maxChars) {
+            i += Character.charCount(text.codePointAt(i))
+            n++
+        }
+        return text.substring(0, i)
+    }
+
+    fun blockPlainText(block: MdBlock): String? = when (block) {
+        is MdBlock.Paragraph -> plainText(block.spans)
+        is MdBlock.Heading -> plainText(block.spans)
+        is MdBlock.Quote -> plainText(block.spans)
+        is MdBlock.Rule -> null
+        is MdBlock.ListBlock -> block.items.joinToString("\n") { plainText(it) }
+        is MdBlock.CodeFence -> block.code
+        is MdBlock.Table -> {
+            val rows = listOf(block.head) + block.body
+            rows.joinToString("\n") { row -> row.joinToString(" ") { plainText(it) } }
+        }
+        is MdBlock.Mermaid -> null
+    }
+
+    /**
+     * Strip markers by walking the AST, omit Mermaid (no WebView), and cut to
+     * [maxChars] code points. Overflow is decided from the character cap (or an
+     * omitted Mermaid), never from layout height.
+     */
+    fun collapsedPlainPreview(source: String, maxChars: Int = COLLAPSED_PREVIEW_MAX_CHARS): CollapsedPlainPreview {
+        val sb = StringBuilder()
+        var mermaid = false
+        var overflow = false
+        var count = 0
+        for (block in parse(source)) {
+            if (block is MdBlock.Mermaid) {
+                mermaid = true
+                continue
+            }
+            val piece = blockPlainText(block)?.trim().orEmpty()
+            if (piece.isEmpty()) continue
+            if (count > 0) {
+                if (count >= maxChars) {
+                    overflow = true
+                    break
+                }
+                sb.append('\n')
+                count += 1
+            }
+            if (count >= maxChars) {
+                overflow = true
+                break
+            }
+            val taken = takeCollapsedPreviewChars(piece, maxChars - count)
+            sb.append(taken)
+            count += collapsedPreviewCharCount(taken)
+            if (taken != piece) {
+                overflow = true
+                break
+            }
+        }
+        return CollapsedPlainPreview(sb.toString(), mermaid || overflow)
+    }
+
+
+    /** Parent-list chunks stay well under Compose's 2^23 px layout limit and avoid one giant item. */
+    const val PARENT_LIST_CHUNK_LINES = 40
+    const val PARENT_LIST_CHUNK_CHARS = 800
+
+
+    fun lineCount(text: String): Int = if (text.isEmpty()) 0 else text.count { it == '\n' } + 1
+
+    fun isHeavyText(text: String, maxLines: Int = PARENT_LIST_CHUNK_LINES, maxChars: Int = PARENT_LIST_CHUNK_CHARS): Boolean =
+        lineCount(text) > maxLines || text.length > maxChars
+
+    fun isHeavyBlock(block: MdBlock): Boolean = when (block) {
+        is MdBlock.Paragraph -> isHeavyText(plainText(block.spans))
+        is MdBlock.Heading -> isHeavyText(plainText(block.spans))
+        is MdBlock.Quote -> isHeavyText(plainText(block.spans))
+        is MdBlock.ListBlock ->
+            block.items.size > PARENT_LIST_CHUNK_LINES ||
+                block.items.sumOf { plainText(it).length } > PARENT_LIST_CHUNK_CHARS
+        is MdBlock.CodeFence -> isHeavyText(block.code)
+        is MdBlock.Table -> 1 + block.body.size > PARENT_LIST_CHUNK_LINES
+        is MdBlock.Mermaid, MdBlock.Rule -> false
+    }
+
+    fun takeTextBudget(text: String, maxLines: Int, maxChars: Int): String {
+        if (text.isEmpty() || maxLines <= 0 || maxChars <= 0) return ""
+        var lines = 1
+        var chars = 0
+        for (ch in text) {
+            if (chars >= maxChars) return text.substring(0, chars)
+            if (ch == '\n' && lines >= maxLines) return text.substring(0, chars)
+            chars++
+            if (ch == '\n') lines++
+        }
+        return text
+    }
+
+    fun takeSpans(spans: List<MdInline>, maxChars: Int): List<MdInline> {
+        if (maxChars <= 0) return emptyList()
+        val out = mutableListOf<MdInline>()
+        var left = maxChars
+        for (span in spans) {
+            val text = when (span) {
+                is MdInline.Text -> span.text
+                is MdInline.Code -> span.text
+                is MdInline.Bold -> span.text
+                is MdInline.Italic -> span.text
+                is MdInline.Link -> span.label
+            }
+            if (text.length <= left) {
+                out += span
+                left -= text.length
+                if (left == 0) break
+            } else {
+                val slice = text.take(left)
+                out += when (span) {
+                    is MdInline.Text -> MdInline.Text(slice)
+                    is MdInline.Code -> MdInline.Code(slice)
+                    is MdInline.Bold -> MdInline.Bold(slice)
+                    is MdInline.Italic -> MdInline.Italic(slice)
+                    is MdInline.Link -> MdInline.Link(slice, span.href)
+                }
+                break
+            }
+        }
+        return out
+    }
+
+    fun dropSpans(spans: List<MdInline>, charCount: Int): List<MdInline> {
+        if (charCount <= 0) return spans
+        var left = charCount
+        val out = mutableListOf<MdInline>()
+        for (span in spans) {
+            val text = when (span) {
+                is MdInline.Text -> span.text
+                is MdInline.Code -> span.text
+                is MdInline.Bold -> span.text
+                is MdInline.Italic -> span.text
+                is MdInline.Link -> span.label
+            }
+            if (left <= 0) {
+                out += span
+                continue
+            }
+            if (text.length <= left) {
+                left -= text.length
+                continue
+            }
+            val rest = text.drop(left)
+            left = 0
+            out += when (span) {
+                is MdInline.Text -> MdInline.Text(rest)
+                is MdInline.Code -> MdInline.Code(rest)
+                is MdInline.Bold -> MdInline.Bold(rest)
+                is MdInline.Italic -> MdInline.Italic(rest)
+                is MdInline.Link -> MdInline.Link(rest, span.href)
+            }
+        }
+        return out
+    }
+
+
+
+
+
+
+
+
+    fun splitHeavyBlock(block: MdBlock): List<MdBlock> {
+        if (!isHeavyBlock(block)) return listOf(block)
+        return when (block) {
+            is MdBlock.Paragraph -> chunkTextSpans(block.spans).map { MdBlock.Paragraph(it) }
+            is MdBlock.Heading -> {
+                val chunks = chunkTextSpans(block.spans)
+                if (chunks.isEmpty()) listOf(block)
+                else listOf(MdBlock.Heading(block.level, chunks.first())) +
+                    chunks.drop(1).map { MdBlock.Paragraph(it) }
+            }
+            is MdBlock.Quote -> chunkTextSpans(block.spans).map { MdBlock.Quote(it) }
+            is MdBlock.ListBlock ->
+                block.items.chunked(PARENT_LIST_CHUNK_LINES).map { MdBlock.ListBlock(block.ordered, it) }
+            is MdBlock.CodeFence ->
+                block.code.split("\n").chunked(PARENT_LIST_CHUNK_LINES)
+                    .map { MdBlock.CodeFence(block.lang, it.joinToString("\n")) }
+            is MdBlock.Table ->
+                block.body.chunked(PARENT_LIST_CHUNK_LINES).map { MdBlock.Table(block.head, it) }
+            is MdBlock.Mermaid, MdBlock.Rule -> listOf(block)
+        }
+    }
+
+    fun chunkTextSpans(
+        spans: List<MdInline>,
+        maxLines: Int = PARENT_LIST_CHUNK_LINES,
+        maxChars: Int = PARENT_LIST_CHUNK_CHARS,
+    ): List<List<MdInline>> {
+        val text = plainText(spans)
+        if (!isHeavyText(text, maxLines, maxChars)) return listOf(spans)
+        val out = mutableListOf<List<MdInline>>()
+        var rest = spans
+        while (rest.isNotEmpty()) {
+            val piece = takeTextBudget(plainText(rest), maxLines, maxChars)
+            if (piece.isEmpty()) break
+            out += takeSpans(rest, piece.length)
+            var next = dropSpans(rest, piece.length)
+            if (next.isNotEmpty()) {
+                val first = when (val span = next.first()) {
+                    is MdInline.Text -> span.text
+                    is MdInline.Code -> span.text
+                    is MdInline.Bold -> span.text
+                    is MdInline.Italic -> span.text
+                    is MdInline.Link -> span.label
+                }
+                if (first.startsWith("\n")) next = dropSpans(next, 1)
+            }
+            rest = next
+        }
+        return out.ifEmpty { listOf(spans) }
+    }
 
     fun mdScale(fontScale: String): Float = when (fontScale) {
         "large" -> 1.25f

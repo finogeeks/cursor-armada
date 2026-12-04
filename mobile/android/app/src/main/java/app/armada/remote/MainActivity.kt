@@ -1406,7 +1406,6 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
         val detailListState = rememberLazyListState()
         val showBackToTop = detailListState.firstVisibleItemIndex > 0 || detailListState.firstVisibleItemScrollOffset > 0
         var promptExpanded by remember(run?.latestPromptBody) { mutableStateOf(false) }
-        var promptHeight by remember(run?.latestPromptBody) { mutableFloatStateOf(40f) }
         Box(Modifier.padding(pad).fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -1462,9 +1461,7 @@ fun RunDetailScreen(vm: SessionVm, state: UiState, runId: String, onBack: () -> 
                         label = "最近",
                         text = r.latestPromptBody,
                         expanded = promptExpanded,
-                        contentHeight = promptHeight,
                         onToggle = { promptExpanded = !promptExpanded },
-                        onContentHeight = { promptHeight = it },
                     )
                 }
                 processFolds.forEachIndexed { i, fold ->
@@ -1565,10 +1562,8 @@ fun MarkdownFade(color: Color, visible: Boolean) {
 
 @Composable
 fun DetailPromptCard(label: String, text: String) {
-    var contentH by remember(text) { mutableFloatStateOf(40f) }
     var expanded by remember(text) { mutableStateOf(false) }
-    val overflows = markdownOverflows(contentH, DETAIL_PROMPT_MAX_HEIGHT)
-    val blocks = remember(text) { MarkdownBlocks.parse(text) }
+    val preview = remember(text) { MarkdownBlocks.collapsedPlainPreview(text) }
     val bubble = LocalIosPalette.current.secondary
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bubble).padding(12.dp),
@@ -1576,13 +1571,13 @@ fun DetailPromptCard(label: String, text: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
-            if (overflows) BarButton(markdownToggleLabel(expanded), compact = true) { expanded = !expanded }
+            if (preview.overflows) BarButton(markdownToggleLabel(expanded), compact = true) { expanded = !expanded }
         }
         Spacer(Modifier.height(8.dp))
         if (!expanded) {
-            CollapsedMarkdownGroup(blocks, fadeColor = bubble, onContentHeight = { contentH = it })
+            CollapsedPlainPreview(preview.text)
         } else {
-            MeasuredMarkdownColumn(blocks, null) { contentH = it }
+            MarkdownBlockColumn(MarkdownBlocks.parse(text))
         }
     }
 }
@@ -1865,7 +1860,6 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
             }
         } else {
         val expandedTurns = remember { mutableStateMapOf<String, Boolean>() }
-        val turnHeights = remember { mutableStateMapOf<String, Float>() }
         LazyColumn(
             Modifier.fillMaxSize().padding(16.dp),
             state = listState,
@@ -1882,7 +1876,7 @@ fun ChatHistoryScreen(vm: SessionVm, runId: String, onBack: () -> Unit) {
                     )
                 }
             } else {
-                chatHistoryMarkdownRows(rows.orEmpty(), expandedTurns, turnHeights)
+                chatHistoryMarkdownRows(rows.orEmpty(), expandedTurns)
             }
         }
         }
@@ -1952,23 +1946,16 @@ fun ProcessFold(item: ChatItemDto.Process) {
 
 @Composable
 fun ChatTurnBubble(turn: ChatTurnDto, onWorkspaceFile: ((String) -> Unit)? = null) {
-    var contentH by remember(turn.text) { mutableFloatStateOf(24f) }
     var expanded by remember(turn.text) { mutableStateOf(false) }
-    val overflows = markdownOverflows(contentH, CHAT_TURN_MAX_HEIGHT)
-    val blocks = remember(turn.text) { MarkdownBlocks.parse(turn.text) }
+    val preview = remember(turn.text) { MarkdownBlocks.collapsedPlainPreview(turn.text) }
     val user = turn.role == "user"
     ChatTurnShell(user = user, first = true, last = true) {
         if (!expanded) {
-            CollapsedMarkdownGroup(
-                blocks,
-                onWorkspaceFile = onWorkspaceFile,
-                fadeColor = if (user) LocalIosPalette.current.secondary else MaterialTheme.colorScheme.background,
-                onContentHeight = { contentH = it },
-            )
+            CollapsedPlainPreview(preview.text)
         } else {
-            MeasuredMarkdownColumn(blocks, onWorkspaceFile) { contentH = it }
+            MarkdownBlockColumn(MarkdownBlocks.parse(turn.text), onWorkspaceFile = onWorkspaceFile)
         }
-        if (overflows) MarkdownToggle(expanded) { expanded = !expanded }
+        if (preview.overflows) MarkdownToggle(expanded) { expanded = !expanded }
     }
 }
 

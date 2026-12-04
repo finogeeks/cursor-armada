@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -133,36 +132,14 @@ fun MarkdownBlockColumn(
 }
 
 @Composable
-fun CollapsedMarkdownGroup(
-    blocks: List<MdBlock>,
-    onWorkspaceFile: ((String) -> Unit)? = null,
-    minHeightDp: Float = 24f,
-    fadeColor: Color,
-    onContentHeight: ((Float) -> Unit)? = null,
-) {
-    val density = LocalDensity.current
-    var contentH by remember(blocks) { mutableFloatStateOf(minHeightDp) }
-    val clipH = MarkdownBlocks.collapsedClipHeight(contentH, minHeight = minHeightDp)
-    val overflows = markdownOverflows(contentH, MarkdownBlocks.COLLAPSED_PREVIEW_DP)
-    Box(Modifier.fillMaxWidth().height(clipH.dp).clipToBounds()) {
-        MarkdownBlockColumn(
-            blocks,
-            modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                .onSizeChanged { size ->
-                    val h = size.height / density.density
-                    if (h > 0f && h != contentH) {
-                        contentH = h
-                        onContentHeight?.invoke(h)
-                    }
-                },
-            onWorkspaceFile = onWorkspaceFile,
-        )
-        Box(Modifier.align(Alignment.BottomCenter)) {
-            MarkdownFade(fadeColor, overflows)
-        }
-    }
+fun CollapsedPlainPreview(text: String) {
+    Text(
+        text,
+        fontSize = MarkdownBlocks.BODY_SIZE.sp,
+        lineHeight = MarkdownBlocks.bodyLineHeight().sp,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -551,7 +528,6 @@ fun MarkdownDocument(text: String, onWorkspaceFile: ((String) -> Unit)? = null) 
 fun LazyListScope.chatHistoryMarkdownRows(
     rows: List<ChatItemDto>,
     expanded: MutableMap<String, Boolean>,
-    heights: MutableMap<String, Float>,
 ) {
     rows.forEachIndexed { index, item ->
         when (item) {
@@ -561,9 +537,7 @@ fun LazyListScope.chatHistoryMarkdownRows(
                     key = key,
                     turn = ChatTurnDto(item.role, item.text),
                     expanded = expanded[key] == true,
-                    contentHeight = heights[key] ?: 24f,
                     onToggle = { expanded[key] = expanded[key] != true },
-                    onContentHeight = { heights[key] = it },
                 )
             }
             is ChatItemDto.Process -> item(key = "process-${item.label}-$index") {
@@ -578,27 +552,26 @@ fun LazyListScope.chatTurnItems(
     key: String,
     turn: ChatTurnDto,
     expanded: Boolean,
-    contentHeight: Float,
     onToggle: () -> Unit,
-    onContentHeight: (Float) -> Unit,
     onWorkspaceFile: ((String) -> Unit)? = null,
 ) {
-    val blocks = MarkdownBlocks.parse(turn.text)
-    val overflows = markdownOverflows(contentHeight, CHAT_TURN_MAX_HEIGHT)
+    val preview = MarkdownBlocks.collapsedPlainPreview(turn.text)
+    val overflows = preview.overflows
     val user = turn.role == "user"
+    if (!expanded) {
+        item(key = key) {
+            ChatTurnShell(user = user, first = true, last = true) {
+                CollapsedPlainPreview(preview.text)
+                if (overflows) MarkdownToggle(expanded, onToggle)
+            }
+        }
+        return
+    }
+    val blocks = MarkdownBlocks.parse(turn.text)
     if (!MarkdownBlocks.shouldLiftIntoParent(expanded, MarkdownBlocks.needsLift(blocks))) {
         item(key = key) {
             ChatTurnShell(user = user, first = true, last = true) {
-                if (!expanded) {
-                    CollapsedMarkdownGroup(
-                        blocks,
-                        onWorkspaceFile = onWorkspaceFile,
-                        fadeColor = if (user) LocalIosPalette.current.secondary else MaterialTheme.colorScheme.background,
-                        onContentHeight = onContentHeight,
-                    )
-                } else {
-                    MeasuredMarkdownColumn(blocks, onWorkspaceFile, onContentHeight)
-                }
+                MarkdownBlockColumn(blocks, onWorkspaceFile = onWorkspaceFile)
                 if (overflows) MarkdownToggle(expanded, onToggle)
             }
         }
@@ -632,25 +605,25 @@ fun LazyListScope.detailPromptItems(
     label: String,
     text: String,
     expanded: Boolean,
-    contentHeight: Float,
     onToggle: () -> Unit,
-    onContentHeight: (Float) -> Unit,
 ) {
+    val preview = MarkdownBlocks.collapsedPlainPreview(text)
+    val overflows = preview.overflows
+    if (!expanded) {
+        item(key = "prompt") {
+            DetailCardShell(first = true, last = true) {
+                DetailCardHeader(label, overflows, expanded, onToggle)
+                CollapsedPlainPreview(preview.text)
+            }
+        }
+        return
+    }
     val blocks = MarkdownBlocks.parse(text)
-    val overflows = markdownOverflows(contentHeight, DETAIL_PROMPT_MAX_HEIGHT)
     if (!MarkdownBlocks.shouldLiftIntoParent(expanded, MarkdownBlocks.needsLift(blocks))) {
         item(key = "prompt") {
             DetailCardShell(first = true, last = true) {
                 DetailCardHeader(label, overflows, expanded, onToggle)
-                if (!expanded) {
-                    CollapsedMarkdownGroup(
-                        blocks,
-                        fadeColor = LocalIosPalette.current.secondary,
-                        onContentHeight = onContentHeight,
-                    )
-                } else {
-                    MeasuredMarkdownColumn(blocks, null, onContentHeight)
-                }
+                MarkdownBlockColumn(blocks)
             }
         }
         return

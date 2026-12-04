@@ -33,6 +33,10 @@ struct MarkdownFlowItem {
 enum MarkdownBlocks {
     static let collapsedPreview: CGFloat = 180
     static let collapsedFade: CGFloat = 28
+    /// Folded chat turns and the detail「最近」prompt show at most this many
+    /// extended grapheme clusters of stripped plain text. 240 ≈ eight 13pt / 1.65
+    /// lines of CJK (180pt / 21.45pt ≈ 8.4 lines; ~30 glyphs per typical phone width).
+    static let collapsedPreviewMaxChars = 240
     static let liftThreshold = 6
 
     static func parse(_ source: String) -> [MdBlock] {
@@ -55,18 +59,18 @@ enum MarkdownBlocks {
     }
 
     static func needsLift(_ blocks: [MdBlock], threshold: Int = liftThreshold) -> Bool {
-        blocks.contains(where: isWebViewIsland) || blocks.count > threshold
+        blocks.contains { isWebViewIsland($0) || isHeavyBlock($0) } || blocks.count > threshold
     }
 
     static func flowItems(_ blocks: [MdBlock], threshold: Int = liftThreshold) -> [MarkdownFlowItem] {
         if !needsLift(blocks, threshold: threshold) {
             return [MarkdownFlowItem(kind: .group, blocks: blocks)]
         }
-        return blocks.map { block in
+        return blocks.flatMap { block -> [MarkdownFlowItem] in
             if isWebViewIsland(block) {
-                return MarkdownFlowItem(kind: .island, blocks: [block])
+                return [MarkdownFlowItem(kind: .island, blocks: [block])]
             }
-            return MarkdownFlowItem(kind: .group, blocks: [block])
+            return splitHeavyBlock(block).map { MarkdownFlowItem(kind: .group, blocks: [$0]) }
         }
     }
 
@@ -75,6 +79,236 @@ enum MarkdownBlocks {
     }
 
     static func collapsedUsesInnerScroll() -> Bool { false }
+
+    struct CollapsedPlainPreview {
+        let text: String
+        let overflows: Bool
+    }
+
+    static func collapsedPreviewCharCount(_ text: String) -> Int { text.count }
+
+    /// Prefix of `maxChars` extended grapheme clusters; never splits a surrogate pair or emoji.
+    static func takeCollapsedPreviewChars(_ text: String, maxChars: Int = collapsedPreviewMaxChars) -> String {
+        if maxChars <= 0 || text.isEmpty { return "" }
+        if text.count <= maxChars { return text }
+        return String(text.prefix(maxChars))
+    }
+
+    static func blockPlainText(_ block: MdBlock) -> String? {
+        switch block {
+        case .paragraph(let spans), .quote(let spans):
+            return plainText(spans)
+        case .heading(level: _, spans: let spans):
+            return plainText(spans)
+        case .rule:
+            return nil
+        case .list(ordered: _, items: let items):
+            return items.map { plainText($0) }.joined(separator: "\n")
+        case .codeFence(lang: _, code: let code):
+            return code
+        case .table(let head, let body):
+            let rows = [head] + body
+            return rows.map { row in row.map { plainText($0) }.joined(separator: " ") }.joined(separator: "\n")
+        case .mermaid:
+            return nil
+        }
+    }
+
+    /// Strip markers by walking the AST, omit Mermaid (no WebView), and cut to
+    /// `maxChars`. Overflow is decided from the character cap (or an omitted
+    /// Mermaid), never from layout height.
+    static func collapsedPlainPreview(_ source: String, maxChars: Int = collapsedPreviewMaxChars) -> CollapsedPlainPreview {
+        var mermaid = false
+        var overflow = false
+        var count = 0
+        var text = ""
+        for block in parse(source) {
+            if case .mermaid = block {
+                mermaid = true
+                continue
+            }
+            guard let piece = blockPlainText(block)?.trimmingCharacters(in: .whitespacesAndNewlines), !piece.isEmpty else { continue }
+            if count > 0 {
+                if count >= maxChars {
+                    overflow = true
+                    break
+                }
+                text += "\n"
+                count += 1
+            }
+            if count >= maxChars {
+                overflow = true
+                break
+            }
+            let taken = takeCollapsedPreviewChars(piece, maxChars: maxChars - count)
+            text += taken
+            count += taken.count
+            if taken != piece {
+                overflow = true
+                break
+            }
+        }
+        return CollapsedPlainPreview(text: text, overflows: mermaid || overflow)
+    }
+
+    static let parentListChunkLines = 40
+    static let parentListChunkChars = 800
+
+    static func lineCount(_ text: String) -> Int {
+        if text.isEmpty { return 0 }
+        return text.reduce(0) { $1 == "\n" ? $0 + 1 : $0 } + 1
+    }
+
+    static func isHeavyText(_ text: String, maxLines: Int = parentListChunkLines, maxChars: Int = parentListChunkChars) -> Bool {
+        lineCount(text) > maxLines || text.count > maxChars
+    }
+
+    static func isHeavyBlock(_ block: MdBlock) -> Bool {
+        switch block {
+        case .paragraph(let spans), .quote(let spans):
+            return isHeavyText(plainText(spans))
+        case .heading(level: _, spans: let spans):
+            return isHeavyText(plainText(spans))
+        case .list(ordered: _, items: let items):
+            return items.count > parentListChunkLines || items.reduce(0) { $0 + plainText($1).count } > parentListChunkChars
+        case .codeFence(lang: _, code: let code):
+            return isHeavyText(code)
+        case .table(head: _, body: let body):
+            return 1 + body.count > parentListChunkLines
+        case .mermaid(_), .rule:
+            return false
+        }
+    }
+
+    static func inlineText(_ span: MdInline) -> String {
+        switch span {
+        case .text(let t), .code(let t), .bold(let t), .italic(let t):
+            return t
+        case .link(let label, _):
+            return label
+        }
+    }
+
+    static func mapInlineText(_ span: MdInline, _ text: String) -> MdInline {
+        switch span {
+        case .text: return .text(text)
+        case .code: return .code(text)
+        case .bold: return .bold(text)
+        case .italic: return .italic(text)
+        case .link(_, let href): return .link(label: text, href: href)
+        }
+    }
+
+    static func takeTextBudget(_ text: String, maxLines: Int, maxChars: Int) -> String {
+        if text.isEmpty || maxLines <= 0 || maxChars <= 0 { return "" }
+        var lines = 1
+        var chars = 0
+        for ch in text {
+            if chars >= maxChars {
+                return String(text.prefix(chars))
+            }
+            if ch == "\n" && lines >= maxLines {
+                return String(text.prefix(chars))
+            }
+            chars += 1
+            if ch == "\n" { lines += 1 }
+        }
+        return text
+    }
+
+    static func takeSpans(_ spans: [MdInline], maxChars: Int) -> [MdInline] {
+        if maxChars <= 0 { return [] }
+        var out: [MdInline] = []
+        var left = maxChars
+        for span in spans {
+            let text = inlineText(span)
+            if text.count <= left {
+                out.append(span)
+                left -= text.count
+                if left == 0 { break }
+            } else {
+                out.append(mapInlineText(span, String(text.prefix(left))))
+                break
+            }
+        }
+        return out
+    }
+
+    static func dropSpans(_ spans: [MdInline], charCount: Int) -> [MdInline] {
+        if charCount <= 0 { return spans }
+        var left = charCount
+        var out: [MdInline] = []
+        for span in spans {
+            let text = inlineText(span)
+            if left <= 0 {
+                out.append(span)
+                continue
+            }
+            if text.count <= left {
+                left -= text.count
+                continue
+            }
+            let rest = String(text.dropFirst(left))
+            left = 0
+            out.append(mapInlineText(span, rest))
+        }
+        return out
+    }
+
+    static func splitLines(_ text: String) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    static func chunk<T>(_ items: [T], size: Int) -> [[T]] {
+        guard size > 0, !items.isEmpty else { return items.isEmpty ? [] : [items] }
+        var out: [[T]] = []
+        var i = 0
+        while i < items.count {
+            out.append(Array(items[i..<min(i + size, items.count)]))
+            i += size
+        }
+        return out
+    }
+
+    static func splitHeavyBlock(_ block: MdBlock) -> [MdBlock] {
+        if !isHeavyBlock(block) { return [block] }
+        switch block {
+        case .paragraph(let spans):
+            return chunkTextSpans(spans).map { .paragraph($0) }
+        case .heading(let level, let spans):
+            let chunks = chunkTextSpans(spans)
+            if chunks.isEmpty { return [block] }
+            return [.heading(level: level, spans: chunks[0])] + chunks.dropFirst().map { .paragraph($0) }
+        case .quote(let spans):
+            return chunkTextSpans(spans).map { .quote($0) }
+        case .list(let ordered, let items):
+            return chunk(items, size: parentListChunkLines).map { .list(ordered: ordered, items: $0) }
+        case .codeFence(let lang, let code):
+            return chunk(splitLines(code), size: parentListChunkLines).map { .codeFence(lang: lang, code: $0.joined(separator: "\n")) }
+        case .table(let head, let body):
+            return chunk(body, size: parentListChunkLines).map { .table(head: head, body: $0) }
+        case .mermaid(_), .rule:
+            return [block]
+        }
+    }
+
+    static func chunkTextSpans(_ spans: [MdInline], maxLines: Int = parentListChunkLines, maxChars: Int = parentListChunkChars) -> [[MdInline]] {
+        let text = plainText(spans)
+        if !isHeavyText(text, maxLines: maxLines, maxChars: maxChars) { return [spans] }
+        var out: [[MdInline]] = []
+        var rest = spans
+        while !rest.isEmpty {
+            let piece = takeTextBudget(plainText(rest), maxLines: maxLines, maxChars: maxChars)
+            if piece.isEmpty { break }
+            out.append(takeSpans(rest, maxChars: piece.count))
+            var next = dropSpans(rest, charCount: piece.count)
+            if let first = next.first, inlineText(first).hasPrefix("\n") {
+                next = dropSpans(next, charCount: 1)
+            }
+            rest = next
+        }
+        return out.isEmpty ? [spans] : out
+    }
 
     static func mdScale(_ fontScale: String) -> CGFloat {
         switch fontScale {
@@ -208,7 +442,7 @@ enum MarkdownBlocks {
         switch b {
         case .mermaid(let code):
             return "<div class=\"mermaid\">\(escape(code))</div>"
-        case .codeFence(_, let code):
+        case .codeFence(lang: _, code: let code):
             return "<pre><code>\(escape(code))</code></pre>"
         case .paragraph(let spans):
             return "<p>\(renderInlines(spans))</p>"
@@ -416,13 +650,6 @@ enum MarkdownBlocks {
     }
 }
 
-private struct BlockHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 struct MarkdownBlockColumn: View {
     let blocks: [MdBlock]
     var onWorkspaceFile: ((String) -> Void)? = nil
@@ -444,39 +671,14 @@ struct MarkdownBlockColumn: View {
     }
 }
 
-struct CollapsedMarkdownGroup: View {
-    let blocks: [MdBlock]
-    var fadeColor: Color
-    var minHeight: CGFloat = 24
-    var onContentHeight: ((CGFloat) -> Void)? = nil
-    @State private var contentH: CGFloat = 24
+struct CollapsedPlainPreview: View {
+    let text: String
 
     var body: some View {
-        let clipH = MarkdownBlocks.collapsedClipHeight(contentH, minHeight: minHeight)
-        let overflows = contentH > MarkdownBlocks.collapsedPreview
-        ZStack(alignment: .bottom) {
-            MarkdownBlockColumn(blocks: blocks)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(
-                    GeometryReader { g in
-                        Color.clear.preference(key: BlockHeightKey.self, value: g.size.height)
-                    }
-                )
-                .frame(maxWidth: .infinity, alignment: .top)
-            if overflows {
-                LinearGradient(colors: [fadeColor.opacity(0), fadeColor], startPoint: .top, endPoint: .bottom)
-                    .frame(height: MarkdownBlocks.collapsedFade)
-                    .allowsHitTesting(false)
-            }
-        }
-        .frame(height: clipH, alignment: .top)
-        .clipped()
-        .onPreferenceChange(BlockHeightKey.self) { h in
-            if h > 0, abs(h - contentH) > 0.5 {
-                contentH = h
-                onContentHeight?(h)
-            }
-        }
+        Text(text)
+            .font(.system(size: MarkdownBlocks.bodySize))
+            .lineSpacing(MarkdownBlocks.bodyLineHeight() - MarkdownBlocks.bodySize)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -529,7 +731,7 @@ struct MarkdownBlockView: View {
                     .padding(.top, i == 0 ? 0 : 2)
                 }
             }
-        case .codeFence(_, let code):
+        case .codeFence(lang: _, code: let code):
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(code)
                     .font(Font(markdownUIFont(size: MarkdownBlocks.fenceSize * scale, weight: .regular, mono: true)))

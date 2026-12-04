@@ -98,12 +98,8 @@ class MarkdownBlocksTest {
     }
 
     @Test
-    fun collapsedGroupClipsWithoutInnerScroll() {
-        assertEquals(180f, MarkdownBlocks.COLLAPSED_PREVIEW_DP)
-        assertEquals(28f, MarkdownBlocks.COLLAPSED_FADE_DP)
-        assertEquals(180f, MarkdownBlocks.collapsedClipHeight(2_000f))
-        assertEquals(40f, MarkdownBlocks.collapsedClipHeight(40f))
-        assertEquals(24f, MarkdownBlocks.collapsedClipHeight(10f))
+    fun collapsedPreviewUsesCharacterCapWithoutInnerScroll() {
+        assertEquals(240, MarkdownBlocks.COLLAPSED_PREVIEW_MAX_CHARS)
         assertFalse(MarkdownBlocks.collapsedUsesInnerScroll())
     }
 
@@ -269,5 +265,88 @@ class MarkdownBlocksTest {
         assertFalse(MarkdownBlocks.shouldLiftIntoParent(expanded = false, needsLift = true))
         assertFalse(MarkdownBlocks.shouldLiftIntoParent(expanded = true, needsLift = false))
         assertTrue(MarkdownBlocks.shouldLiftIntoParent(expanded = true, needsLift = true))
+    }
+
+    @Test
+    fun collapsedPlainPreviewKeepsShortTextAndStripsMarkers() {
+        val preview = MarkdownBlocks.collapsedPlainPreview("hello **world**")
+        assertEquals("hello world", preview.text)
+        assertFalse(preview.overflows)
+        assertFalse(MarkdownBlocks.collapsedUsesInnerScroll())
+        assertEquals(240, MarkdownBlocks.COLLAPSED_PREVIEW_MAX_CHARS)
+    }
+
+    @Test
+    fun collapsedPlainPreviewShowsExpandWhenOverCharCap() {
+        val src = "字".repeat(MarkdownBlocks.COLLAPSED_PREVIEW_MAX_CHARS + 1)
+        val preview = MarkdownBlocks.collapsedPlainPreview(src)
+        assertTrue(preview.overflows)
+        assertEquals(MarkdownBlocks.COLLAPSED_PREVIEW_MAX_CHARS, MarkdownBlocks.collapsedPreviewCharCount(preview.text))
+        assertEquals("字".repeat(MarkdownBlocks.COLLAPSED_PREVIEW_MAX_CHARS), preview.text)
+    }
+
+    @Test
+    fun takeCollapsedPreviewCharsDoesNotSplitSurrogatePairs() {
+        val emoji = "\uD83D\uDE00"
+        assertEquals(2, emoji.length)
+        assertEquals(1, MarkdownBlocks.collapsedPreviewCharCount(emoji))
+        val src = "a".repeat(239) + emoji + "Z"
+        val taken = MarkdownBlocks.takeCollapsedPreviewChars(src, 240)
+        assertEquals(239 + emoji.length, taken.length)
+        assertTrue(taken.endsWith(emoji))
+        assertFalse(taken.contains("Z"))
+        val naive = src.take(240)
+        assertTrue(Character.isHighSurrogate(naive.last()))
+        assertFalse(Character.isHighSurrogate(taken.last()))
+        assertTrue(Character.isLowSurrogate(taken.last()))
+        assertTrue(Character.isHighSurrogate(taken[taken.length - 2]))
+    }
+
+    @Test
+    fun collapsedPlainPreviewOmitsMermaidAndDoesNotKeepItsSource() {
+        val src = "intro\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\nmore"
+        val preview = MarkdownBlocks.collapsedPlainPreview(src)
+        assertTrue(preview.overflows, "omitted mermaid must still offer 展开")
+        assertEquals("intro\nmore", preview.text)
+        assertFalse(preview.text.contains("mermaid"))
+        assertFalse(preview.text.contains("flowchart"))
+        val only = MarkdownBlocks.collapsedPlainPreview("```mermaid\nflowchart TD\n  A --> B\n```")
+        assertTrue(only.overflows)
+        assertEquals("", only.text)
+        assertFalse(only.text.contains("flowchart"))
+    }
+
+    @Test
+    fun heavyFenceIsSplitIntoParentListItems() {
+        val code = (1..90).joinToString("\n") { "line $it" }
+        val blocks = MarkdownBlocks.parse("```\n$code\n```")
+        assertEquals(1, blocks.size)
+        assertTrue(MarkdownBlocks.isHeavyBlock(blocks.single()))
+        assertTrue(MarkdownBlocks.needsLift(blocks))
+        val items = MarkdownBlocks.flowItems(blocks)
+        assertTrue(items.size >= 3, items.size.toString())
+        assertTrue(items.all { it.kind == MarkdownItemKind.Group && it.blocks.single() is MdBlock.CodeFence })
+        val lines = items.flatMap { (it.blocks.single() as MdBlock.CodeFence).code.split("\n") }
+        assertEquals(90, lines.size)
+        assertEquals("line 1", lines.first())
+        assertEquals("line 90", lines.last())
+        val short = MarkdownBlocks.parse("```\nconst a = 1\n```")
+        assertFalse(MarkdownBlocks.isHeavyBlock(short.single()))
+        assertFalse(MarkdownBlocks.needsLift(short))
+    }
+
+    @Test
+    fun takeSpansKeepsPrefixAndLinkHref() {
+        val spans = listOf(
+            MdInline.Text("hello "),
+            MdInline.Link("docs", "https://example.com"),
+            MdInline.Text(" world"),
+        )
+        val taken = MarkdownBlocks.takeSpans(spans, 8)
+        assertEquals("hello do", MarkdownBlocks.plainText(taken))
+        val link = taken.filterIsInstance<MdInline.Link>().single()
+        assertEquals("do", link.label)
+        assertEquals("https://example.com", link.href)
+        assertEquals("cs world", MarkdownBlocks.plainText(MarkdownBlocks.dropSpans(spans, 8)))
     }
 }
