@@ -2,6 +2,7 @@
 
 ### 修复
 
+- Windows 卡片在同一条用户气泡已经结束后，不再因为 `chatGenerationUUID` 换成另一个号就重新转圈。已经停过的那一轮如果被又拉起来，安静五分钟后收回完成；新的一句仍会重新开始。扩展号不升。
 - iOS 工程里 `MarkdownBlocks.swift` 与 `Assets.xcassets` 不再共用同一个文件 ID，归档会编进原生 Markdown。表格行属性不再和 `View.body` 重名，列宽计算不再把参数名当成 `min`。段落样式改用 `mergeAttributes`。
 
 ### 操作员注意
