@@ -1,3 +1,13 @@
+## 2026-12-07 — iOS TF 58 · Android 0.1.36 · 扩展 0.4.102 · 桌面 0.1.0
+
+### 修复
+
+- iOS 工程里 `MarkdownBlocks.swift` 与 `Assets.xcassets` 不再共用同一个文件 ID，归档会编进原生 Markdown。表格行属性不再和 `View.body` 重名，列宽计算不再把参数名当成 `min`。段落样式改用 `mergeAttributes`。
+
+### 操作员注意
+
+装 iOS TestFlight **58**。**56** 没有原生 Markdown、240 码点折叠预览和「跳到最底部」。扩展仍是 **0.4.102**。Android 仍是 **0.1.36**（versionCode 37）。桌面仍是 **0.1.0**。中转不用升。
+
 ## 2026-12-04 — 扩展 0.4.102 · Android 0.1.36 · iOS TF 56 · 桌面 0.1.0
 
 ### 修复

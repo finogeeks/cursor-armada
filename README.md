@@ -8,13 +8,13 @@
 
 Mac 和 Windows 上新建任务（文字、文件、图片）、同一条对话续聊，问询卡片的选择、Other、取消和继续，以及 Created Plan 的 Build，不依赖调试口。桌面「打开工作区」不再给 Cursor 3.32 加调试口参数。
 
-### 当前版本（2026-12-04）
+### 当前版本（2026-12-07）
 
 | 面 | 当前发版 | 权威文件 |
 | --- | --- | --- |
 | 桌面 Armada.app | **0.1.0** | `desktop/src-tauri/tauri.conf.json` |
 | 扩展 armada-agent | **0.4.102** | `extension/package.json` |
-| iOS ArmadaRemote | **0.1.0** · TestFlight **56** | `mobile/ios` `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` |
+| iOS ArmadaRemote | **0.1.0** · TestFlight **58** | `mobile/ios` `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` |
 | Android | **0.1.36**（versionCode 37） | `mobile/android/app/build.gradle.kts` |
 
 每面发版都记进 [CHANGELOG.md](CHANGELOG.md)。能力下限（例如「续聊须 ≥ 0.4.19」）和当前发版号不是一回事：装包请用上表。
