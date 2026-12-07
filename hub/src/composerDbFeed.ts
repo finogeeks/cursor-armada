@@ -34,6 +34,7 @@ type RunLite = {
   started_at: number | null;
   attachments: string | null;
   end_reason: string | null;
+  live_generation_id: string | null;
 };
 
 export function startComposerFeed(opts: {
@@ -82,7 +83,7 @@ export function startComposerFeed(opts: {
       return;
     }
     const runs = (opts.hub.query(
-      `SELECT id, workspace_root, prompt, status, conversation_id, created_at, started_at, attachments, end_reason
+      `SELECT id, workspace_root, prompt, status, conversation_id, created_at, started_at, attachments, end_reason, live_generation_id
        FROM runs
        WHERE machine_id=?1 AND archived_at IS NULL
          AND status IN ('dispatched','binding','running','completed','error','aborted','cancelled','unknown')`,
@@ -151,7 +152,7 @@ export function startComposerFeed(opts: {
         const n = opts.hub.query("SELECT COUNT(*) AS n FROM run_events WHERE run_id=?1").get(run.id) as { n: number };
         cur = seedCursor(snap, children, n.n);
       }
-      const planned = planComposerTick(snap, children, cur);
+      const planned = planComposerTick(snap, children, cur, run.live_generation_id);
       planned.cursor.idleKey = !head.generationId && planned.cursor.stopped ? head.idleKey : "";
       cursors.set(run.id, planned.cursor);
       for (const ev of planned.events) {

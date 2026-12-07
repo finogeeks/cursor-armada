@@ -12,6 +12,8 @@ import {
   decideBoardReopen,
   decideNeedToken,
   firstArmadaJoinUri,
+  decideSavedRemoteBoard,
+  unreachableBoardCopy,
   isLocalOwnedBoard,
   ownedRestoreStillCurrent,
   noShareIpCopy,
@@ -193,6 +195,22 @@ describe("decideNeedToken", () => {
     expect(isLocalOwnedBoard("127.0.0.1:62957")).toBe(false);
     expect(isLocalOwnedBoard("localhost:62957")).toBe(false);
     expect(isLocalOwnedBoard("192.168.1.23:7380")).toBe(false);
+    expect(decideSavedRemoteBoard(false)).toBe("landing");
+    expect(decideSavedRemoteBoard(true)).toBe("open");
+    const copy = unreachableBoardCopy("192.168.31.103:7380");
+    expect(copy).toContain("192.168.31.103:7380");
+    expect(copy).toMatch(/重新创建或加入/);
+  });
+
+  test("desktop shell probes a saved remote hub before opening its board", () => {
+    const main = readFileSync(join(import.meta.dir, "../../desktop/src/main.ts"), "utf8");
+    expect(main).toContain("hub_port_open");
+    expect(main).toContain("decideSavedRemoteBoard(portOpen)");
+    expect(main).toContain("unreachableBoardCopy(saved.origin)");
+    const probeAt = main.indexOf("decideSavedRemoteBoard(portOpen)");
+    const openAt = main.indexOf("openBoard(saved.origin, saved.token)");
+    expect(probeAt).toBeGreaterThan(-1);
+    expect(openAt).toBeGreaterThan(probeAt);
   });
 
   test("a relay join started during restore supersedes that restore", () => {

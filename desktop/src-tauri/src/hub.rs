@@ -325,6 +325,19 @@ fn list_ifaces() -> Vec<(String, String)> {
     }
 }
 
+pub fn split_hub_origin(origin: &str) -> Option<(String, u16)> {
+    let origin = origin.trim();
+    let (host, port) = origin.rsplit_once(':')?;
+    if host.is_empty() {
+        return None;
+    }
+    let port: u16 = port.parse().ok()?;
+    if port == 0 {
+        return None;
+    }
+    Some((host.to_string(), port))
+}
+
 pub fn tcp_open(host: &str, port: u16, timeout: Duration) -> bool {
     let addr = format!("{host}:{port}");
     let Ok(mut addrs) = addr.to_socket_addrs() else {
@@ -869,6 +882,14 @@ fn apply_owned(
         keep_awake(state, pid);
     }
     maybe_advertise(result, discoverable, state)
+}
+
+#[tauri::command]
+pub fn hub_port_open(origin: String) -> bool {
+    let Some((host, port)) = split_hub_origin(&origin) else {
+        return false;
+    };
+    tcp_open(&host, port, Duration::from_secs(3))
 }
 
 #[tauri::command]

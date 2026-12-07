@@ -22,6 +22,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            hub::hub_port_open,
             hub::create_fleet,
             hub::ensure_owned_hub,
             hub::join_fleet,

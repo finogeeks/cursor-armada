@@ -10,4 +10,5 @@ if ! ls /Applications/Cursor.app/Contents/MacOS/Cursor >/dev/null 2>&1; then
 fi
 
 # 不要 open -n/-na：第二个 Cursor 会抢同一 profile，和更新器/残进程互杀成重启死循环。
-exec open -a "Cursor" "$@"
+# 显示名和 .app 目录名可能是 Cursor 或 Grok Build。按 bundle id 找，不按应用名找。
+exec open -b "com.todesktop.230313mzl4w4u92" "$@"
