@@ -1,21 +1,27 @@
 ---
-description: After a finished Armada change, commit and push origin/master immediately
+description: Commit/push Armada changes only when the user explicitly asked; otherwise leave verified diffs local
 alwaysApply: true
 ---
 
-# Commit and push when the change is done
+# Commit and push — only when explicitly requested
 
 Canonical for this repo. Desk workspace copy: `desk/.cursor/rules/commit-push-after-changes.mdc`.
 
-改完并验证后立刻 `git commit` 并 `git push origin master`，不要等开发者再说一次「提交 / 推送」。主干规则仍见 `armada-trunk.mdc`。
+Global Cursor rule (`~/.cursor/rules/core.mdc`) wins: **do not** auto `git commit` / `git push` / open PR without the user clearly asking.
+
+In this Armada repo, after a change is verified:
+
+- If the user (or the task text) **explicitly** asked to commit and/or push → then `git commit` and `git push origin master` (trunk workflow still in `armada-trunk.mdc`).
+- Otherwise → leave the verified diff in the working tree; summarize what is ready; wait for an explicit 「提交 / 推送 / commit / push」.
 
 ```text
-❌ 功能已可用还把 diff 留着等下一句「帮我提交」
-❌ 把无关脏文件塞进这一笔
-❌ --no-verify；force push master
+❌ Verified green → unsolicited commit + push origin/master
+❌ Treating “改完就推” as standing permission across unrelated tasks
+❌ --no-verify; force push master; bundling unrelated dirty files
 ```
 
 ```text
-✅ 验证绿 → commit → git push origin master
-✅ 开发者点名「先别推」才停在本地
+✅ User/task explicitly asked for commit/push → verify → commit → git push origin master
+✅ No such ask → stop after verification; report remaining local diff
+✅ Developer says「先别推」→ stay local even if they earlier asked to push
 ```

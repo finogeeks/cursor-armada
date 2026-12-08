@@ -1,5 +1,5 @@
 ---
-description: Develop and push on trunk (master); do not open long-lived feature branches
+description: Develop on trunk (master); push only when commit/push was explicitly requested
 alwaysApply: true
 ---
 
@@ -9,19 +9,20 @@ alwaysApply: true
 
 ## 必须
 
-- 检出 `master` 后直接改、提交、`git push origin master`。
-- 已有 `feat/*` / `fix/*` 上的未合入改动：**立刻合进 `master` 并推送**，不要继续在该分支上叠功能。
+- 日常改动在 **`master` 上直接开发**（不要为常规修复开长期 `feat/*` / `fix/*`）。
+- 已有 `feat/*` / `fix/*` 上的未合入改动：优先合进本地 `master` 继续改；**是否 commit/push** 仍服从全局 `core.mdc` 与 `commit-push-after-changes.mdc`（需用户明确要求才提交/推送）。
 
 ## 禁止
 
 ```text
-❌ git checkout -b feat/… 再开发
+❌ git checkout -b feat/… 再开发（常规改动）
 ❌ 为一次修复或功能开独立长期分支
-❌ 把该合主干的提交只推到 origin/feat/…
+❌ 在未获明确「提交/推送」授权时，把该合主干的提交推到 origin/master 或 origin/feat/…
 ```
 
 ```text
-✅ git checkout master && 改代码 && commit && git push origin master
+✅ git checkout master && 改代码 && 验证
+✅ 用户明确要求提交/推送时：commit && git push origin master
 ```
 
 ## 例外（须开发者点名）
