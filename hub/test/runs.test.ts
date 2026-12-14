@@ -2748,3 +2748,90 @@ describe("hasOpenToolUse", () => {
   });
 });
 
+
+describe("Cursor adoptFromCursorComposer", () => {
+  test("creates a running card bound to the Cursor conversation", async () => {
+    const { ws, api } = await startWithExt({ openWorkspaces: ["/ws/a"] });
+    const adopted = hub!.runs.adoptFromCursorComposer({
+      machineId: "m-1",
+      workspaceRoot: "/ws/a",
+      conversationId: "cid-cursor-new",
+      prompt: "直接在 Cursor 开聊",
+      generationId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    });
+    expect("run" in adopted).toBe(true);
+    if (!("run" in adopted)) return;
+    expect(adopted.run.status).toBe("running");
+    expect(adopted.run.conversation_id).toBe("cid-cursor-new");
+    expect(adopted.run.prompt).toBe("直接在 Cursor 开聊");
+    expect(adopted.run.live_generation_id).toBe("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    const listed = await (await api("/api/runs?machineId=m-1")).json() as { id: string; conversation_id: string }[];
+    expect(listed.some((r) => r.id === adopted.run.id && r.conversation_id === "cid-cursor-new")).toBe(true);
+    ws.close();
+  });
+
+  test("second adopt of same cid returns the same running card", async () => {
+    const { ws } = await startWithExt({ openWorkspaces: ["/ws/a"] });
+    const first = hub!.runs.adoptFromCursorComposer({
+      machineId: "m-1",
+      workspaceRoot: "/ws/a",
+      conversationId: "cid-same",
+      prompt: "第一句",
+      generationId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    });
+    const second = hub!.runs.adoptFromCursorComposer({
+      machineId: "m-1",
+      workspaceRoot: "/ws/a",
+      conversationId: "cid-same",
+      prompt: "第一句",
+      generationId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    });
+    expect("run" in first && "run" in second).toBe(true);
+    if (!("run" in first) || !("run" in second)) return;
+    expect(second.run.id).toBe(first.run.id);
+    expect(second.run.status).toBe("running");
+    ws.close();
+  });
+
+  test("adopted card accepts followup like a normal bound run", async () => {
+    const { ws, inbound, api } = await startWithExt({
+      openWorkspaces: ["/ws/a"],
+      extensionVersion: "0.4.80",
+      commandFollowup: true,
+    });
+    const adopted = hub!.runs.adoptFromCursorComposer({
+      machineId: "m-1",
+      workspaceRoot: "/ws/a",
+      conversationId: "cid-follow",
+      prompt: "开跑了",
+      generationId: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+    });
+    expect("run" in adopted).toBe(true);
+    if (!("run" in adopted)) return;
+    inbound.length = 0;
+    const fu = await api(`/api/runs/${adopted.run.id}/followup`, {
+      method: "POST",
+      body: JSON.stringify({ prompt: "续一句" }),
+    });
+    expect([200, 201]).toContain(fu.status);
+    const body = await fu.json() as any;
+    expect(body.error).toBeUndefined();
+    expect(body.run?.id).toBe(adopted.run.id);
+    await new Promise((r) => setTimeout(r, 120));
+    const follow = inbound.find((m) => m.type === "run.followup" && m.runId === adopted.run.id);
+    expect(follow).toMatchObject({ prompt: "续一句" });
+    ws.close();
+  });
+
+  test("rejects adopt when workspace is not open", async () => {
+    const { ws } = await startWithExt({ openWorkspaces: ["/ws/a"] });
+    const bad = hub!.runs.adoptFromCursorComposer({
+      machineId: "m-1",
+      workspaceRoot: "/ws/other",
+      conversationId: "cid-x",
+      prompt: "nope",
+    });
+    expect(bad).toEqual({ error: "WORKSPACE_NOT_OPEN" });
+    ws.close();
+  });
+});
