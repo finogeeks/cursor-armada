@@ -11,17 +11,17 @@ Global Cursor rule (`~/.cursor/rules/core.mdc`) wins: **do not** auto `git commi
 
 In this Armada repo, after a change is verified:
 
-- If the user (or the task text) **explicitly** asked to commit and/or push → then `git commit` and `git push origin master` (trunk workflow still in `armada-trunk.mdc`).
+- If the user (or the task text) **explicitly** asked to commit and/or push → then `git commit` and `git push origin main` (trunk workflow still in `armada-trunk.mdc`).
 - Otherwise → leave the verified diff in the working tree; summarize what is ready; wait for an explicit 「提交 / 推送 / commit / push」.
 
 ```text
-❌ Verified green → unsolicited commit + push origin/master
+❌ Verified green → unsolicited commit + push origin/main
 ❌ Treating “改完就推” as standing permission across unrelated tasks
-❌ --no-verify; force push master; bundling unrelated dirty files
+❌ --no-verify; force push main; bundling unrelated dirty files
 ```
 
 ```text
-✅ User/task explicitly asked for commit/push → verify → commit → git push origin master
+✅ User/task explicitly asked for commit/push → verify → commit → git push origin main
 ✅ No such ask → stop after verification; report remaining local diff
 ✅ Developer says「先别推」→ stay local even if they earlier asked to push
 ```

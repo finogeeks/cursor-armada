@@ -352,7 +352,7 @@ Armada 按 **面** 发版：扩展、桌面、iOS、Android 可以不同号。RE
 
 格式：[Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。版本号来源见 skill `armada-release-docs`。
 
-未打新号就合进 `master` 的改动先写在 **Unreleased**；下次升号时整段搬进对应版本。
+未打新号就合进 `main` 的改动先写在 **Unreleased**；下次升号时整段搬进对应版本。
 
 ---
 

@@ -1,30 +1,30 @@
 ---
-description: Develop on trunk (master); push only when commit/push was explicitly requested
+description: Develop on trunk (main); push only when commit/push was explicitly requested
 alwaysApply: true
 ---
 
 # Armada trunk
 
-本仓远程默认分支是 **`master`**（`origin/HEAD`），没有 `main`。用户说「主干 / main」时按 `master` 处理。
+本仓远程默认分支是 **`main`**（`origin/HEAD`）。用户说「主干」时按 `main` 处理。旧名 `master` 已改名为 `main`。
 
 ## 必须
 
-- 日常改动在 **`master` 上直接开发**（不要为常规修复开长期 `feat/*` / `fix/*`）。
-- 已有 `feat/*` / `fix/*` 上的未合入改动：优先合进本地 `master` 继续改；**是否 commit/push** 仍服从全局 `core.mdc` 与 `commit-push-after-changes.mdc`（需用户明确要求才提交/推送）。
+- 日常改动在 **`main` 上直接开发**（不要为常规修复开长期 `feat/*` / `fix/*`）。
+- 已有 `feat/*` / `fix/*` 上的未合入改动：优先合进本地 `main` 继续改；**是否 commit/push** 仍服从全局 `core.mdc` 与 `commit-push-after-changes.mdc`（需用户明确要求才提交/推送）。
 
 ## 禁止
 
 ```text
 ❌ git checkout -b feat/… 再开发（常规改动）
 ❌ 为一次修复或功能开独立长期分支
-❌ 在未获明确「提交/推送」授权时，把该合主干的提交推到 origin/master 或 origin/feat/…
+❌ 在未获明确「提交/推送」授权时，把该合主干的提交推到 origin/main 或 origin/feat/…
 ```
 
 ```text
-✅ git checkout master && 改代码 && 验证
-✅ 用户明确要求提交/推送时：commit && git push origin master
+✅ git checkout main && 改代码 && 验证
+✅ 用户明确要求提交/推送时：commit && git push origin main
 ```
 
 ## 例外（须开发者点名）
 
-短期 PR / 紧急 hotfix 分支。合进 `master` 后删除远程分支，本地切回 `master`。
+短期 PR / 紧急 hotfix 分支。合进 `main` 后删除远程分支，本地切回 `main`。
