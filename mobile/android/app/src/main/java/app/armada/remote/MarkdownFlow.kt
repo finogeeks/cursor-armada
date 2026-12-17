@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -119,13 +120,17 @@ fun MarkdownBlockColumn(
     prevSibling: MdBlock? = null,
     isDocumentEnd: Boolean = true,
 ) {
-    Column(modifier.fillMaxWidth()) {
-        blocks.forEachIndexed { i, block ->
-            val prev = if (i == 0) prevSibling else blocks[i - 1]
-            val top = MarkdownBlocks.documentGap(prev, block)
-            val bottom = if (i == blocks.lastIndex && isDocumentEnd) MarkdownBlocks.documentBottomMargin(block) else 0f
-            Box(Modifier.fillMaxWidth().padding(top = top.dp, bottom = bottom.dp)) {
-                MarkdownBlockView(block, onWorkspaceFile)
+    // One SelectionContainer per document chunk so operators can drag-select
+    // copyable ranges across paragraphs without nesting containers.
+    SelectionContainer {
+        Column(modifier.fillMaxWidth()) {
+            blocks.forEachIndexed { i, block ->
+                val prev = if (i == 0) prevSibling else blocks[i - 1]
+                val top = MarkdownBlocks.documentGap(prev, block)
+                val bottom = if (i == blocks.lastIndex && isDocumentEnd) MarkdownBlocks.documentBottomMargin(block) else 0f
+                Box(Modifier.fillMaxWidth().padding(top = top.dp, bottom = bottom.dp)) {
+                    MarkdownBlockView(block, onWorkspaceFile)
+                }
             }
         }
     }
@@ -133,13 +138,15 @@ fun MarkdownBlockColumn(
 
 @Composable
 fun CollapsedPlainPreview(text: String) {
-    Text(
-        text,
-        fontSize = MarkdownBlocks.BODY_SIZE.sp,
-        lineHeight = MarkdownBlocks.bodyLineHeight().sp,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    SelectionContainer {
+        Text(
+            text,
+            fontSize = MarkdownBlocks.BODY_SIZE.sp,
+            lineHeight = MarkdownBlocks.bodyLineHeight().sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable

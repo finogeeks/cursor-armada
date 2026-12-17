@@ -2266,6 +2266,7 @@ struct ProcessFoldRow: View {
                     }
                 }
                 .padding(.leading, 14)
+                .textSelection(.enabled)
             }
         }
     }
@@ -2465,6 +2466,7 @@ struct WorkspaceFileView: View {
                     } else {
                         Text(file.text)
                             .font(.system(.footnote, design: .monospaced))
+                            .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     }

@@ -62,6 +62,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1923,19 +1924,21 @@ fun ProcessFold(item: ChatItemDto.Process) {
             Text(item.label, fontSize = 12.sp, color = muted)
         }
         if (open) {
-            Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item.steps.forEach { step ->
-                    when (step) {
-                        is ChatStepDto.Thought -> Text(step.text, fontSize = 12.sp, color = muted, lineHeight = 18.sp)
-                        is ChatStepDto.Tool -> {
-                            val times = if (step.count > 1) " × ${step.count}" else ""
-                            Text("${step.summary}$times", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface)
-                        }
-                        is ChatStepDto.FileEdit -> Text("已编辑 ${step.name}", fontSize = 12.sp, color = muted)
-                        is ChatStepDto.Subagent -> {
-                            val title = if (step.title.isBlank()) "" else " · ${step.title}"
-                            Text("子代理 ${step.status}$title", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            if (step.text.isNotBlank()) Text(step.text, fontSize = 12.sp, color = muted, lineHeight = 18.sp)
+            SelectionContainer {
+                Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item.steps.forEach { step ->
+                        when (step) {
+                            is ChatStepDto.Thought -> Text(step.text, fontSize = 12.sp, color = muted, lineHeight = 18.sp)
+                            is ChatStepDto.Tool -> {
+                                val times = if (step.count > 1) " × ${step.count}" else ""
+                                Text("${step.summary}$times", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                            is ChatStepDto.FileEdit -> Text("已编辑 ${step.name}", fontSize = 12.sp, color = muted)
+                            is ChatStepDto.Subagent -> {
+                                val title = if (step.title.isBlank()) "" else " · ${step.title}"
+                                Text("子代理 ${step.status}$title", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                if (step.text.isNotBlank()) Text(step.text, fontSize = 12.sp, color = muted, lineHeight = 18.sp)
+                            }
                         }
                     }
                 }
@@ -1997,7 +2000,11 @@ fun WorkspaceFileScreen(
             if (body == null && err == null) item { CircularProgressIndicator() }
             else if (body != null) {
                 if (markdown) workspaceMarkdownItems(body.text, onOpenFile)
-                else item { Text(body.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
+                else item {
+                    SelectionContainer {
+                        Text(body.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    }
+                }
             }
         }
     }

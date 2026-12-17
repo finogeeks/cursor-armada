@@ -668,6 +668,7 @@ struct MarkdownBlockColumn: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
     }
 }
 
@@ -679,6 +680,7 @@ struct CollapsedPlainPreview: View {
             .font(.system(size: MarkdownBlocks.bodySize))
             .lineSpacing(MarkdownBlocks.bodyLineHeight() - MarkdownBlocks.bodySize)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
     }
 }
 
@@ -737,6 +739,7 @@ struct MarkdownBlockView: View {
                     .font(Font(markdownUIFont(size: MarkdownBlocks.fenceSize * scale, weight: .regular, mono: true)))
                     .lineSpacing(MarkdownBlocks.fenceSize * scale * (MarkdownBlocks.lineHeight - 1))
                     .foregroundStyle(codeFg)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(MarkdownBlocks.fencePad)
             }
@@ -765,6 +768,7 @@ struct MarkdownInlineText: View {
 
     var body: some View {
         Text(attributed)
+            .textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
                 if let path = WorkspaceFileLink.path(from: url) {
                     onWorkspaceFile?(path)
