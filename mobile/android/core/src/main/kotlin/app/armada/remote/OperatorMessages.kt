@@ -77,6 +77,8 @@ fun operatorMessage(code: String): String = when (code) {
     "ASK_TEXT_EMPTY" -> "先写回复，或不选选项去点上面的答案"
     "ASK_TEXT_TOO_LONG" -> "回复太长，请缩短后再发"
     "ASK_IN_FLIGHT" -> "正在提交，请稍候"
+    "ASK_SUBMIT_FAILED" -> "提问卡还在，这次没有提交成功。"
+    "WORKBENCH_UNAVAILABLE" -> "Cursor 窗口里看不到这张提问卡，没有替你按键。请切到该对话后再试。"
     "NO_PENDING_ASK" -> "当前没有待回答的问题"
     "ASK_MISMATCH" -> "问题已更新，请刷新后再答"
     "NO_ASSISTANT_BODY" -> "任务已完成，正文尚未生成"

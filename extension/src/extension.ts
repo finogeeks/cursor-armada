@@ -11,7 +11,7 @@ import { matchHookToPending, claimConversation, eventBelongsToWindow, transcript
 import { TranscriptTailer } from "./transcript";
 import { Executor, CancelWatcher } from "./executor";
 import { createCdpSubmitter, createImagePaster, createFileMentionPaster, createComposerFinisher, createAskQuestionDriver, cdpReadyReport, probeCdpReadyForInject, type AskCdpInspect } from "./cdpInject";
-import { submitAskByKeys, submitPlanBuildOnPage } from "./commandAsk";
+import { answerAskWithoutOsKeys, submitPlanBuildOnPage } from "./commandAsk";
 import { execFileSync } from "child_process";
 import { submitFollowupByKeys, submitFollowupInProcess } from "./commandFollowup";
 import { beginComposerCreateNew } from "./commandSubmit";
@@ -600,65 +600,9 @@ export function activate(context: vscode.ExtensionContext): void {
           return { ok: false, reason: reason === "CANCELLED" ? reason : "WORKBENCH_UNAVAILABLE" };
         }
       };
-      const runKeys = async () => {
-        const windowTitle = target.workspaceFolder;
-        const keys = createDesktopKeySender({
-          raise: async () => focusWorkbenchWindow(windowId, windowTitle),
-          windowTitle,
-          log,
-          openWorkspace: async () => {
-            const openTarget = vscode.workspace.workspaceFile?.fsPath
-              || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
-              || "";
-            if (!openTarget) return false;
-            try {
-              execFileSync("open", macOpenCursorWorkspaceArgs(openTarget), { encoding: "utf8", timeout: 8_000 });
-              return true;
-            } catch (e) {
-              log(`ask raise open workspace failed: ${e instanceof Error ? e.message : String(e)}`);
-              return false;
-            }
-          },
-        });
-        try {
-          return await submitAskByKeys({
-            executeCommand,
-            writeText: (text) => vscode.env.clipboard.writeText(text),
-            focusWindow: () => keys.focusWindow(),
-            paste: () => keys.paste(),
-            key: (token) => keys.key(token),
-            sleep: sleepMs,
-          }, args);
-        } catch (e) {
-          const reason = e instanceof Error ? e.message : String(e);
-          log(`key send failed: ${reason}`);
-          if (process.platform === "win32" && reason === "KEY_SEND_FAILED") retireWinKeys();
-          if (reason === "FOCUS_LOST" || reason === "KEY_SEND_FAILED" || reason === "CANCELLED") {
-            return { ok: false, reason };
-          }
-          return { ok: false, reason: "ASK_SUBMIT_FAILED" };
-        } finally {
-          if (process.platform !== "win32") await keys.close();
-        }
-      };
-      // Created Plan Build 没有可靠的系统按键路径，认不出工作台就失败上报。
       const pages = electronPageCount();
-      const allowKeys = desktopKeys && args.kind !== "plan";
-      if (pages === 0 && allowKeys) log("ask electron pages empty; open workspace then keys");
-      const submitted = await withWorkbenchThenKeys(
-        pages === 0 ? async () => ({ ok: false, reason: "WORKBENCH_UNAVAILABLE" }) : runInProcess,
-        runKeys,
-        allowKeys,
-        () => canFallbackToOsKeys({
-          raise: () => focusWorkbenchWindow(windowId, target.workspaceFolder),
-          osHasFocus: async () => process.platform !== "darwin" || macTargetWindowHasFocus(target.workspaceFolder ?? ""),
-          electronPages: pages,
-        }),
-      );
-      if (pages === 0 && submitted.reason) {
-        return { ok: submitted.ok, reason: reasonAfterEmptyElectronKeys(submitted.reason) };
-      }
-      return submitted;
+      if (pages === 0) log("ask electron pages empty; not sending keys");
+      return answerAskWithoutOsKeys(pages, runInProcess);
     },
     bindKnown: ({ runId, conversationId, workspaceRoot }) => {
       const run = pendingRuns.find((r) => r.runId === runId);

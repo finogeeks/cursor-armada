@@ -501,6 +501,7 @@ private fun parseAsk(o: JSONObject): PendingAskDto {
             }
         },
         kind = o.optString("kind").takeIf { it == "plan" },
+        submitError = o.optString("submit_error").takeIf { it.isNotBlank() },
     )
 }
 

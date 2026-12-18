@@ -145,6 +145,7 @@ data class PendingAskDto(
     val requestId: String,
     val questions: List<PendingAskQuestion> = emptyList(),
     val kind: String? = null,
+    val submitError: String? = null,
 )
 
 data class OutboundDto(

@@ -24,7 +24,7 @@ import { BIND_TIMEOUT_MS, WINDOWS_BIND_TIMEOUT_MS } from "../../extension/src/tr
 import { collisionKey, hasImageMarkers, stripImageMarkers } from "../../extension/src/imageMarkers";
 import { BlobStore, parseAttachmentIds, type BlobMeta } from "./blobs";
 import { appendRetired, decideArm, decideStop, parseRetiredIds, retiredAfterRearm, isWindowsMachineOs, genOf, stopFromCursorSessionEnd, isResumeStallError } from "./generationOwnership";
-import { parsePendingAsk, continueAllowed, optionInAsk, isPlanAsk, mergePendingAskRecord, ASK_TEXT_MAX, ASK_SUBMIT_TIMEOUT_MS } from "./pendingAsk";
+import { parsePendingAsk, continueAllowed, optionInAsk, isPlanAsk, mergePendingAskRecord, askSubmitError, ASK_TEXT_MAX, ASK_SUBMIT_TIMEOUT_MS } from "./pendingAsk";
 import {
   OUTBOUND_LIMIT, QUEUE_DRAIN_MS, hookSubmitPrompt, isCursorProtocolUser, operatorAlertPrompt, queueModeOf, statusUserPrompt,
 } from "./outboundClaim";
@@ -1795,11 +1795,32 @@ export class RunService {
     this.askTimers.delete(id);
   }
 
+  /** 把答问结果写进 pending_ask。手机详情读 submit_error，不依赖中台 SSE。 */
+  private writeAskSubmitError(runId: string, error: string | null): boolean {
+    const ask = parsePendingAsk(this.get(runId)?.pending_ask);
+    if (!ask) return false;
+    const nextError = error ? (askSubmitError(error) ?? "ASK_SUBMIT_FAILED") : null;
+    if ((ask.submit_error ?? null) === nextError) return false;
+    const next = { ...ask };
+    if (nextError) next.submit_error = nextError;
+    else delete next.submit_error;
+    this.db.query("UPDATE runs SET pending_ask=?1 WHERE id=?2").run(JSON.stringify(next), runId);
+    return true;
+  }
+
   private onAnswerAskAck(runId: string, msg: any): void {
     this.clearAskInFlight(runId);
-    if (msg.status === "accepted") return;
+    if (msg.status === "accepted") {
+      if (this.writeAskSubmitError(runId, null)) {
+        const run = this.get(runId);
+        this.sse.broadcast(runId, { type: "run.status", runId, status: run?.status ?? "running" });
+      }
+      return;
+    }
+    const reason = typeof msg.reason === "string" && msg.reason.trim() ? msg.reason.trim() : "ASK_SUBMIT_FAILED";
+    this.writeAskSubmitError(runId, reason);
     this.sse.broadcast(runId, {
-      type: "run.ask", runId, state: "submit_failed", error: msg.reason ?? "REJECTED",
+      type: "run.ask", runId, state: "submit_failed", error: reason,
     });
   }
 
@@ -1898,6 +1919,7 @@ export class RunService {
     const t = setTimeout(() => {
       if (!this.askInFlight.has(runId)) return;
       this.clearAskInFlight(runId);
+      this.writeAskSubmitError(runId, "ASK_SUBMIT_FAILED");
       this.sse.broadcast(runId, { type: "run.ask", runId, state: "submit_failed", error: "ASK_SUBMIT_FAILED" });
     }, ASK_SUBMIT_TIMEOUT_MS);
     if (typeof (t as any).unref === "function") (t as any).unref();

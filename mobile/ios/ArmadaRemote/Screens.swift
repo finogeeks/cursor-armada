@@ -2523,7 +2523,7 @@ struct AskView: View {
                    !overview.isEmpty, overview != "Build" {
                     MarkdownDocumentView(text: overview)
                 }
-                if let err { Text(err).foregroundStyle(.red) }
+                if let failText { Text(failText).foregroundStyle(.red) }
                 if canContinue {
                 HStack {
                     Spacer(minLength: 0)
@@ -2607,7 +2607,7 @@ struct AskView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let err { Text(err).foregroundStyle(.red) }
+                if let failText { Text(failText).foregroundStyle(.red) }
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     VolumeButton(
@@ -2648,6 +2648,18 @@ struct AskView: View {
                 .frame(width: 3)
                 .padding(.vertical, 10)
         }
+        .onChange(of: ask.submit_error) { _, next in
+            if let next, !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                busyAction = nil
+            }
+        }
+    }
+
+    private var failText: String? {
+        if let err { return err }
+        let code = ask.submit_error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if code.isEmpty { return nil }
+        return RelayAPIError.operatorMessage(code)
     }
 
     private var isPlan: Bool { isPlanAsk(ask) }

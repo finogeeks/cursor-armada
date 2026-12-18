@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { submitAskByKeys } from "../src/commandAsk";
+import { answerAskWithoutOsKeys, submitAskByKeys } from "../src/commandAsk";
 
 function harness() {
   const commands: { command: string; args: unknown[] }[] = [];
@@ -16,6 +16,23 @@ function harness() {
     },
   };
 }
+
+describe("answerAskWithoutOsKeys", () => {
+  test("empty electron page list does not run the in-process submit", async () => {
+    let called = 0;
+    const result = await answerAskWithoutOsKeys(0, async () => {
+      called += 1;
+      return { ok: true };
+    });
+    expect(result).toEqual({ ok: false, reason: "WORKBENCH_UNAVAILABLE" });
+    expect(called).toBe(0);
+  });
+
+  test("a visible workbench page uses the in-process submit", async () => {
+    const result = await answerAskWithoutOsKeys(1, async () => ({ ok: false, reason: "ASK_SUBMIT_FAILED" }));
+    expect(result).toEqual({ ok: false, reason: "ASK_SUBMIT_FAILED" });
+  });
+});
 
 describe("submitAskByKeys", () => {
   test("skip opens the composer without focusing the input, then Escape", async () => {

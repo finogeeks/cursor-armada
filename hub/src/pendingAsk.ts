@@ -15,6 +15,8 @@ export type PendingAsk = {
   kind?: "plan";
   filename?: string;
   conversation_id?: string;
+  /** 手机在 202 之后仍能看见的失败。问卷关掉时随 pending_ask 一起清掉。 */
+  submit_error?: string;
 };
 
 export function isPlanAsk(ask: PendingAsk): boolean {
@@ -75,7 +77,18 @@ export function parsePendingAsk(raw: unknown): PendingAsk | null {
   if (filename) next.filename = filename;
   const conversation_id = asTrimmedString(o.conversation_id);
   if (conversation_id) next.conversation_id = conversation_id;
+  const submit_error = askSubmitError(o.submit_error);
+  if (submit_error) next.submit_error = submit_error;
   return next;
+}
+
+const ASK_SUBMIT_ERROR_MAX = 200;
+
+export function askSubmitError(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const t = raw.trim();
+  if (!t) return null;
+  return t.slice(0, ASK_SUBMIT_ERROR_MAX);
 }
 
 /** 多题被收成一题时，字母 id 会重复（每题都有 a）。这种列表不能当单选。 */

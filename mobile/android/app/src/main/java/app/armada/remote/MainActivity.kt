@@ -1604,6 +1604,10 @@ fun AskBlock(vm: SessionVm, runId: String, ask: PendingAskDto, onDone: suspend (
     val plan = isPlanAsk(ask)
     val canContinue = continueAllowed(ask)
     val typed = freeformText.trim()
+    val fail = err ?: ask.submitError?.takeIf { it.isNotBlank() }?.let(::operatorMessage)
+    LaunchedEffect(ask.submitError) {
+        if (!ask.submitError.isNullOrBlank()) busy = null
+    }
     Box(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min)
             .clip(RoundedCornerShape(12.dp))
@@ -1624,7 +1628,7 @@ fun AskBlock(vm: SessionVm, runId: String, ask: PendingAskDto, onDone: suspend (
                     val overviewBlocks = remember(overview) { MarkdownBlocks.parse(overview) }
                     MarkdownBlockColumn(overviewBlocks)
                 }
-                err?.let { Text(it, color = StatusRed) }
+                fail?.let { Text(it, color = StatusRed) }
                 if (canContinue) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     BarButton(
@@ -1646,6 +1650,7 @@ fun AskBlock(vm: SessionVm, runId: String, ask: PendingAskDto, onDone: suspend (
                                 .put("answers", JSONArray().put(JSONObject().put("question_id", q.id).put("option_ids", JSONArray().put(opt.id))))
                             vm.api().answer(runId, body)
                             onDone()
+                            busy = null
                         } catch (e: Exception) {
                             err = e.uiMessage()
                             busy = null
@@ -1709,7 +1714,7 @@ fun AskBlock(vm: SessionVm, runId: String, ask: PendingAskDto, onDone: suspend (
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                err?.let { Text(it, color = StatusRed) }
+                fail?.let { Text(it, color = StatusRed) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     BarButton(if (busy == "skip") "Skipping..." else "Skip", compact = true, enabled = busy == null, onClick = {
                         busy = "skip"

@@ -20,9 +20,20 @@ function letterKey(raw: string): AskKey | null {
 }
 
 /**
- * 问询卡片的按键。窗口捕获键盘：字母选当前题，Esc 跳过，Enter 在每题都有选择后提交。
- * Other 是多出来的那一格，选中后焦点进文本框，粘贴再回车。不打开 9222。
- * Created Plan 的 Build 不在这张卡片上。
+ * 问询不走系统按键。Electron 页面表为空时，按键会打进编辑器，发出去也不代表问卷关掉。
+ * 调用方应直接失败上报，不要把 Esc 或回车当成 Skip / Continue。
+ */
+export async function answerAskWithoutOsKeys(
+  electronPages: number,
+  inProcess: () => Promise<{ ok: boolean; reason?: string }>,
+): Promise<{ ok: boolean; reason?: string }> {
+  if (electronPages === 0) return { ok: false, reason: "WORKBENCH_UNAVAILABLE" };
+  return inProcess();
+}
+
+/**
+ * 问询卡片的按键序列。扩展答问不再调用：发完键就返回成功，问卷还在时会假成功。
+ * 保留给按键顺序测试。Created Plan 的 Build 不在这张卡片上。
  */
 export async function submitAskByKeys(
   deps: AskKeyDeps,

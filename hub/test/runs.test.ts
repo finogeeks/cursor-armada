@@ -2177,6 +2177,47 @@ describe("answerAsk kind on wire", () => {
     ws.close();
   });
 
+  test("rejected answerAsk keeps the card and records submit_error", async () => {
+    const { ws, api } = await startWithExt({
+      cdpReady: false, commandSubmit: true, commandAnswerAsk: true,
+    });
+    const r = await api("/api/runs", { method: "POST", body: JSON.stringify({ machineId: "m-1", workspaceRoot: "/ws/a", prompt: "hello" }) });
+    const { run } = await r.json() as any;
+    ws.send(JSON.stringify({ type: "run.ack", runId: run.id, status: "accepted" }));
+    ws.send(JSON.stringify({ type: "run.bound", runId: run.id, conversationId: "cid-1", transcriptPath: "/tmp/t.jsonl", promptMatch: true }));
+    await new Promise((x) => setTimeout(x, 80));
+    ws.send(JSON.stringify({
+      type: "run.event", runId: run.id, conversationId: "cid-1", source: "cdp", hookEventName: "askQuestion", seq: 1, ts: Date.now(),
+      payload: {
+        request_id: "ask-1", conversation_id: "cid-1",
+        questions: [{ id: "q0", prompt: "选一个", options: [{ id: "a", label: "A", text: "甲" }] }],
+        detected_at: 1, detect_via: "cdp",
+      },
+    }));
+    await new Promise((x) => setTimeout(x, 120));
+    const ans = await api(`/api/runs/${run.id}/answer-ask`, {
+      method: "POST",
+      body: JSON.stringify({ request_id: "ask-1", action: "skip" }),
+    });
+    expect(ans.status).toBe(202);
+    ws.send(JSON.stringify({ type: "run.ack", runId: run.id, status: "rejected", reason: "WORKBENCH_UNAVAILABLE" }));
+    await new Promise((x) => setTimeout(x, 80));
+    const after = ((await (await api(`/api/runs/${run.id}`)).json()) as any).pending_ask;
+    expect(after.request_id).toBe("ask-1");
+    expect(after.submit_error).toBe("WORKBENCH_UNAVAILABLE");
+    const retry = await api(`/api/runs/${run.id}/answer-ask`, {
+      method: "POST",
+      body: JSON.stringify({ request_id: "ask-1", action: "skip" }),
+    });
+    expect(retry.status).toBe(202);
+    ws.send(JSON.stringify({ type: "run.ack", runId: run.id, status: "accepted" }));
+    await new Promise((x) => setTimeout(x, 80));
+    const still = ((await (await api(`/api/runs/${run.id}`)).json()) as any).pending_ask;
+    expect(still.request_id).toBe("ask-1");
+    expect(still.submit_error).toBeUndefined();
+    ws.close();
+  });
+
   test("ask without cdp stays CDP_NOT_READY when the window cannot commandFollowup", async () => {
     const { ws, api } = await startWithExt({ cdpReady: false, commandSubmit: true });
     const r = await api("/api/runs", { method: "POST", body: JSON.stringify({ machineId: "m-1", workspaceRoot: "/ws/a", prompt: "hello" }) });

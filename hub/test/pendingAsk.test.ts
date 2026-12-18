@@ -83,6 +83,26 @@ describe("choiceOptions", () => {
   });
 });
 
+describe("submit_error", () => {
+  test("parse keeps it and a later detection of the same card does not drop it", () => {
+    const ask = parsePendingAsk({
+      request_id: "ask-1",
+      questions: [{ id: "q0", prompt: "选一个", options: [{ id: "a", label: "A", text: "甲" }] }],
+      detected_at: 1,
+      detect_via: "cdp",
+      submit_error: " WORKBENCH_UNAVAILABLE ",
+    })!;
+    expect(ask.submit_error).toBe("WORKBENCH_UNAVAILABLE");
+    const again = mergePendingAskRecord(ask, parsePendingAsk({
+      request_id: "ask-1",
+      questions: [{ id: "q0", prompt: "选一个", options: [{ id: "a", label: "A", text: "甲" }] }],
+      detected_at: 2,
+      detect_via: "cdp",
+    })!);
+    expect(again.submit_error).toBe("WORKBENCH_UNAVAILABLE");
+  });
+});
+
 describe("continueAllowed", () => {
   test("repeated letter ids are not a single choice", () => {
     const ask = parsePendingAsk({

@@ -33,6 +33,8 @@ class OperatorMessagesTest {
     fun askAndEmptyBodyMatchDesktop() {
         assertEquals("选项无效，请改选或 Skip", operatorMessage("ASK_INVALID_OPTION"))
         assertEquals("正在提交，请稍候", operatorMessage("ASK_IN_FLIGHT"))
+        assertEquals("提问卡还在，这次没有提交成功。", operatorMessage("ASK_SUBMIT_FAILED"))
+        assertEquals("Cursor 窗口里看不到这张提问卡，没有替你按键。请切到该对话后再试。", operatorMessage("WORKBENCH_UNAVAILABLE"))
         assertEquals("当前没有待回答的问题", operatorMessage("NO_PENDING_ASK"))
         assertEquals("问题已更新，请刷新后再答", operatorMessage("ASK_MISMATCH"))
         assertEquals("任务已完成，正文尚未生成", operatorMessage("NO_ASSISTANT_BODY"))

@@ -171,6 +171,7 @@ struct PendingAskDTO: Decodable, Hashable {
     var request_id: String
     var questions: [PendingAskQuestion]
     var kind: String?
+    var submit_error: String?
 }
 
 struct OutboundDTO: Decodable, Hashable, Identifiable {
@@ -795,6 +796,8 @@ enum RelayAPIError: LocalizedError {
         case "ASK_TEXT_EMPTY": return "先写回复，或不选选项去点上面的答案"
         case "ASK_TEXT_TOO_LONG": return "回复太长，请缩短后再发"
         case "ASK_IN_FLIGHT": return "正在提交，请稍候"
+        case "ASK_SUBMIT_FAILED": return "提问卡还在，这次没有提交成功。"
+        case "WORKBENCH_UNAVAILABLE": return "Cursor 窗口里看不到这张提问卡，没有替你按键。请切到该对话后再试。"
         case "NO_PENDING_ASK": return "当前没有待回答的问题"
         case "ASK_MISMATCH": return "问题已更新，请刷新后再答"
         case "NO_ASSISTANT_BODY": return "任务已完成，正文尚未生成"
